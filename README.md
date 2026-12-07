@@ -153,6 +153,12 @@ STATE:
 
 ## How it works
 
+### Two log APIs
+
+CT logs publish their data through one of two read APIs. [RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962), the original from 2013, answers requests such as `get-entries` from a running server. [static-ct-api](https://c2sp.org/static-ct-api) publishes the same data as static files, which are cheaper to serve and easy to cache. Certificates are submitted the same way to both, but the read APIs are incompatible, so a client has to implement each one.
+
+New logs are moving to static-ct-api. Under Chrome's [log policy](https://googlechrome.github.io/CertificateTransparency/log_policy.html), a new log can apply as RFC 6962 only until January 1, 2027, and Let's Encrypt has [shut down its RFC 6962 logs](https://letsencrypt.org/2025/08/14/rfc-6962-logs-eol), saying the original design did not scale well enough. As of December 2026 Chrome has announced no end date for existing RFC 6962 logs, and some are still in use. `ct-hulhu` reads both.
+
 ### CT log protocol ([RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962))
 
 CT logs are append-only Merkle trees of TLS certificates. Browsers require publicly trusted TLS certificates to be logged ([Chrome CT policy](https://googlechrome.github.io/CertificateTransparency/ct_policy.html)). The protocol exposes two endpoints we care about:
@@ -162,7 +168,7 @@ CT logs are append-only Merkle trees of TLS certificates. Browsers require publi
 
 ### Tiled logs ([static-ct-api](https://c2sp.org/static-ct-api))
 
-Tiled logs serve the same data as static files, fetched with plain GET requests:
+Tiled logs are fetched with plain GET requests:
 
 - **`checkpoint`** - Text file with the origin, the tree size on line 2 and the root hash on line 3. Signatures are not checked.
 - **`tile/data/<N>`** - Entries `N*256` to `N*256+255`, concatenated. The last tile of a tree is partial when the size is not a multiple of 256. It is served as `tile/data/<N>.p/<W>`, where `W` is the number of entries in it. If a partial tile is not available, the full tile is fetched instead.
