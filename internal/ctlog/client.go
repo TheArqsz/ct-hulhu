@@ -88,8 +88,7 @@ func (c *Client) doRequestWithRetry(ctx context.Context, url string) ([]byte, er
 		if err == nil {
 			return body, nil
 		}
-		var statusErr *StatusError
-		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+		if statusErr, ok := errors.AsType[*StatusError](err); ok && statusErr.StatusCode == http.StatusNotFound {
 			return nil, err
 		}
 		lastErr = err
@@ -125,14 +124,17 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("HTTP %d from %s", e.StatusCode, e.URL)
 }
 
-const maxResponseSize = 64 << 20
+const (
+	maxResponseSize = 64 << 20
+	userAgent       = "ct-hulhu (+https://github.com/TheArqsz/ct-hulhu)"
+)
 
 func (c *Client) doRequest(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "ct-hulhu")
+	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
