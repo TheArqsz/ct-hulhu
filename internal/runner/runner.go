@@ -566,13 +566,21 @@ func (r *Runner) collectDomains(stdin io.Reader) ([]string, error) {
 
 func (r *Runner) probeLog(ctx context.Context, url string) (logTarget, error) {
 	timeout := time.Duration(r.opts.Timeout) * time.Second
-	if _, err := ctlog.NewTiledSource(url, timeout, r.opts.Retries).TreeSize(ctx); err == nil {
-		return logTarget{url: url, tiled: true}, nil
+	var lastErr error
+	for _, retries := range []int{0, r.opts.Retries} {
+		_, err := ctlog.NewTiledSource(url, timeout, retries).TreeSize(ctx)
+		if err == nil {
+			return logTarget{url: url, tiled: true}, nil
+		}
+		lastErr = err
+
+		_, err = ctlog.NewClient(url, timeout, retries).TreeSize(ctx)
+		if err == nil {
+			return logTarget{url: url}, nil
+		}
+		lastErr = err
 	}
-	if _, err := ctlog.NewClient(url, timeout, r.opts.Retries).TreeSize(ctx); err != nil {
-		return logTarget{}, fmt.Errorf("%s: no checkpoint or get-sth response (for a static-ct-api log, pass the monitoring URL shown by -ls): %w", url, err)
-	}
-	return logTarget{url: url}, nil
+	return logTarget{}, fmt.Errorf("%s: no checkpoint or get-sth response (for a static-ct-api log, pass the monitoring URL shown by -ls): %w", url, lastErr)
 }
 
 func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {

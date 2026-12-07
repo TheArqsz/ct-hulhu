@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TheArqsz/ct-hulhu/internal/certparser"
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
@@ -169,5 +170,32 @@ func TestResolveLogTargetsSkipsFailedProbe(t *testing.T) {
 	}
 	if len(targets) != 0 {
 		t.Errorf("targets = %+v, want the failed log skipped", targets)
+	}
+}
+
+func TestProbeLogForbiddenCheckpointIsNotRetried(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/checkpoint":
+			w.WriteHeader(http.StatusForbidden)
+		case "/ct/v1/get-sth":
+			w.Write([]byte(`{"tree_size":7}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	r := New(&Options{Timeout: 5, Retries: 3})
+	start := time.Now()
+	target, err := r.probeLog(context.Background(), srv.URL+"/")
+	if err != nil {
+		t.Fatalf("probeLog() error: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Errorf("probe took %v, want no retry backoff before get-sth", elapsed)
+	}
+	if target.tiled {
+		t.Errorf("target = %+v, want RFC 6962", target)
 	}
 }
