@@ -2,11 +2,29 @@ package ctlog
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 )
+
+func TestNewClient_Transport(t *testing.T) {
+	client := NewClient("https://ct.example.com", 5*time.Second, 0)
+	tr, ok := client.httpClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport is %T, want *http.Transport", client.httpClient.Transport)
+	}
+	if tr.Proxy == nil {
+		t.Error("Proxy is nil, proxy environment variables are ignored")
+	}
+	if !tr.ForceAttemptHTTP2 {
+		t.Error("ForceAttemptHTTP2 is false")
+	}
+	if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Error("TLS minimum version is not TLS 1.2")
+	}
+}
 
 func TestGetSTH(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
