@@ -434,6 +434,40 @@ func TestParseEntry_DomainFilter_NoMatch(t *testing.T) {
 	}
 }
 
+func TestParseEntry_MatchedDomains(t *testing.T) {
+	der := makeTestCert(t, "WoSign EV SSL Pro CA", []string{"app.example.com", "other.com"}, nil, nil)
+	leaf := makeX509Leaf(t, der)
+
+	p := New([]string{"example.com"})
+	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result == nil {
+		t.Fatal("expected result for matching domain")
+	}
+	if len(result.MatchedDomains) != 1 || result.MatchedDomains[0] != "app.example.com" {
+		t.Errorf("MatchedDomains = %v, want [app.example.com]", result.MatchedDomains)
+	}
+	if len(result.Domains) != 2 {
+		t.Errorf("Domains = %v, want all names kept", result.Domains)
+	}
+}
+
+func TestParseEntry_MatchedDomainsUnsetWithoutFilter(t *testing.T) {
+	der := makeTestCert(t, "app.example.com", []string{"app.example.com"}, nil, nil)
+	leaf := makeX509Leaf(t, der)
+
+	p := New(nil)
+	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.MatchedDomains != nil {
+		t.Errorf("MatchedDomains = %v, want nil without filter", result.MatchedDomains)
+	}
+}
+
 func TestResultMatchesDomain(t *testing.T) {
 	p := New([]string{"example.com"})
 

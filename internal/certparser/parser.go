@@ -52,11 +52,27 @@ func (p *Parser) ParseEntry(entry ctlog.RawEntry, index int64, logURL string) (*
 
 	result := p.buildResult(certInfo, logURL)
 
-	if len(p.domainFilter) > 0 && !p.resultMatchesDomain(result) {
-		return nil, nil
+	if len(p.domainFilter) > 0 {
+		if !p.resultMatchesDomain(result) {
+			return nil, nil
+		}
+		result.MatchedDomains = p.matchedDomains(result.Domains)
 	}
 
 	return result, nil
+}
+
+func (p *Parser) matchedDomains(domains []string) []string {
+	matched := []string{}
+	for _, domain := range domains {
+		for _, filter := range p.domainFilter {
+			if matchesDomain(domain, filter) {
+				matched = append(matched, domain)
+				break
+			}
+		}
+	}
+	return matched
 }
 
 func (p *Parser) rawBytesMatchDomain(data []byte) bool {

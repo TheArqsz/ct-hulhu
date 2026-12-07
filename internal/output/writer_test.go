@@ -106,6 +106,67 @@ func TestWriter_AllFields(t *testing.T) {
 	}
 }
 
+func TestWriter_MatchedDomainsOnly(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.txt")
+	w, err := NewWriter(path, false, "domains")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := testResult([]string{"app.example.com", "other.com", "example.com"})
+	r.MatchedDomains = []string{"app.example.com"}
+	w.WriteResult(r)
+	w.Close()
+
+	data, _ := os.ReadFile(path)
+	lines := nonEmptyLines(string(data))
+	if len(lines) != 1 || lines[0] != "app.example.com" {
+		t.Errorf("expected only matched domain, got %v", lines)
+	}
+}
+
+func TestWriter_MatchedDomainsEmptyPrintsNoDomains(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.txt")
+	w, err := NewWriter(path, false, "domains")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := testResult([]string{"other.com"})
+	r.MatchedDomains = []string{}
+	w.WriteResult(r)
+	w.Close()
+
+	data, _ := os.ReadFile(path)
+	if lines := nonEmptyLines(string(data)); len(lines) != 0 {
+		t.Errorf("expected no domain lines, got %v", lines)
+	}
+}
+
+func TestWriter_JSONKeepsAllDomains(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.json")
+	w, err := NewWriter(path, true, "domains")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := testResult([]string{"app.example.com", "other.com"})
+	r.MatchedDomains = []string{"app.example.com"}
+	w.WriteResult(r)
+	w.Close()
+
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "other.com") {
+		t.Errorf("JSON output should keep all domains: %s", data)
+	}
+	if strings.Contains(string(data), "matched") {
+		t.Errorf("JSON output should not expose MatchedDomains: %s", data)
+	}
+}
+
 func TestWriter_CertLine(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")

@@ -89,9 +89,15 @@ func (w *Writer) writeUnique(prefix string, items []string, sanitize bool) {
 	}
 }
 
-func (w *Writer) writeDomains(result *ctlog.CertResult) { w.writeUnique("d:", result.Domains, true) }
-func (w *Writer) writeIPs(result *ctlog.CertResult)     { w.writeUnique("i:", result.IPs, false) }
-func (w *Writer) writeEmails(result *ctlog.CertResult)  { w.writeUnique("e:", result.Emails, true) }
+func (w *Writer) writeDomains(result *ctlog.CertResult) {
+	domains := result.Domains
+	if result.MatchedDomains != nil {
+		domains = result.MatchedDomains
+	}
+	w.writeUnique("d:", domains, true)
+}
+func (w *Writer) writeIPs(result *ctlog.CertResult)    { w.writeUnique("i:", result.IPs, false) }
+func (w *Writer) writeEmails(result *ctlog.CertResult) { w.writeUnique("e:", result.Emails, true) }
 
 func (w *Writer) writeCertLine(result *ctlog.CertResult) {
 	key := fmt.Sprintf("c:%s:%d", result.LogURL, result.Index)

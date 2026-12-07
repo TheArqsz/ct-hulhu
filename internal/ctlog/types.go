@@ -22,18 +22,19 @@ type GetEntriesResponse struct {
 }
 
 type CertResult struct {
-	Index      int64     `json:"index"`
-	Timestamp  time.Time `json:"timestamp"`
-	Domains    []string  `json:"domains"`
-	IPs        []string  `json:"ips,omitempty"`
-	Emails     []string  `json:"emails,omitempty"`
-	CommonName string    `json:"common_name"`
-	Issuer     string    `json:"issuer"`
-	NotBefore  time.Time `json:"not_before"`
-	NotAfter   time.Time `json:"not_after"`
-	IsPrecert  bool      `json:"is_precert"`
-	LogURL     string    `json:"log_url,omitempty"`
-	Serial     string    `json:"serial,omitempty"`
+	Index          int64     `json:"index"`
+	Timestamp      time.Time `json:"timestamp"`
+	Domains        []string  `json:"domains"`
+	MatchedDomains []string  `json:"-"`
+	IPs            []string  `json:"ips,omitempty"`
+	Emails         []string  `json:"emails,omitempty"`
+	CommonName     string    `json:"common_name"`
+	Issuer         string    `json:"issuer"`
+	NotBefore      time.Time `json:"not_before"`
+	NotAfter       time.Time `json:"not_after"`
+	IsPrecert      bool      `json:"is_precert"`
+	LogURL         string    `json:"log_url,omitempty"`
+	Serial         string    `json:"serial,omitempty"`
 }
 
 type CertInfo struct {

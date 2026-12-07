@@ -185,6 +185,7 @@ sub.example.com
 api.example.com
 staging.example.com
 ```
+With `-d`, plain text prints only the matching names; JSON keeps every name on the certificate.
 
 **JSON lines** (`-json`) - full certificate metadata per line:
 ```json
