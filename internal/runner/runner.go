@@ -162,6 +162,9 @@ func (r *Runner) scrape(ctx context.Context) error {
 	if err := r.scrapeTargets(ctx, targets, parser, writer); err != nil {
 		return err
 	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("closing output: %w", err)
+	}
 
 	log.Success("done - %d unique results written", writer.Stats())
 	return nil
@@ -174,6 +177,9 @@ func (r *Runner) scrapeTargets(ctx context.Context, targets []logTarget, parser 
 			return err
 		}
 		if err := r.scrapeLog(ctx, target, parser, writer); err != nil {
+			if writer.Flush() != nil {
+				return err
+			}
 			log.Warning("error scraping %s: %v", target.url, err)
 			failed++
 		}
@@ -277,9 +283,11 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 		}
 	}()
 
+	fetchCtx, cancelFetch := context.WithCancel(ctx)
+	defer cancelFetch()
 	fetchErr := make(chan error, 1)
 	go func() {
-		fetchErr <- pool.FetchRange(ctx, start, end, results)
+		fetchErr <- pool.FetchRange(fetchCtx, start, end, results)
 	}()
 
 	parseSem := r.newParseSem()
@@ -287,9 +295,17 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 
 	var lastSaveCount int64
 	var parseFailed int64
+	var writeErr error
 	for batch := range results {
+		if writeErr != nil {
+			continue
+		}
 		parseFailed += r.parseBatch(batch, parser, writer, logURL, parseSem, &processed)
-		writer.Flush()
+		if writeErr = writer.Flush(); writeErr != nil {
+			writeErr = fmt.Errorf("writing output: %w", writeErr)
+			cancelFetch()
+			continue
+		}
 		tracker.add(batch.StartIndex, int64(len(batch.Entries)))
 
 		if r.opts.Resume {
@@ -304,7 +320,11 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	close(stopProgress)
 	<-progressDone
 
-	writer.Flush()
+	if writeErr == nil {
+		if err := writer.Flush(); err != nil {
+			writeErr = fmt.Errorf("writing output: %w", err)
+		}
+	}
 
 	if r.opts.Resume && r.saveTracked(logURL, treeSize, tracker) {
 		log.Info("resume state saved to %s", r.stateFilePath(logURL))
@@ -321,6 +341,9 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	}
 	log.Debug("fetch stats: %s", pool.ErrorInfo())
 
+	if writeErr != nil {
+		return writeErr
+	}
 	if err != nil {
 		return err
 	}
@@ -462,6 +485,9 @@ func (r *Runner) monitor(ctx context.Context) error {
 	}
 
 	poll()
+	if err := writer.Flush(); err != nil {
+		return fmt.Errorf("writing output: %w", err)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -474,10 +500,16 @@ func (r *Runner) monitor(ctx context.Context) error {
 			if missing > 0 {
 				log.Warning("monitor stopped with %d failed entries not recovered", missing)
 			}
+			if err := writer.Close(); err != nil {
+				return fmt.Errorf("closing output: %w", err)
+			}
 			log.Success("monitor stopped - %d unique results written", writer.Stats())
 			return nil
 		case <-ticker.C:
 			poll()
+			if err := writer.Flush(); err != nil {
+				return fmt.Errorf("writing output: %w", err)
+			}
 		}
 	}
 }

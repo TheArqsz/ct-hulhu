@@ -424,6 +424,11 @@ type fakeCTLog struct {
 
 func newFakeCTLog(t *testing.T, treeSize int64, respond func(start, end int64) int) *fakeCTLog {
 	t.Helper()
+	return newFakeLog(t, treeSize, "", respond)
+}
+
+func newFakeLog(t *testing.T, treeSize int64, leaf string, respond func(start, end int64) int) *fakeCTLog {
+	t.Helper()
 	f := &fakeCTLog{}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ct/v1/get-sth" {
@@ -441,7 +446,7 @@ func newFakeCTLog(t *testing.T, treeSize int64, respond func(start, end int64) i
 		}
 		entries := make([]string, 0, end-start+1)
 		for i := start; i <= end; i++ {
-			entries = append(entries, `{"leaf_input":"","extra_data":""}`)
+			entries = append(entries, fmt.Sprintf(`{"leaf_input":%q,"extra_data":""}`, leaf))
 		}
 		fmt.Fprintf(w, `{"entries":[%s]}`, strings.Join(entries, ","))
 	}))
