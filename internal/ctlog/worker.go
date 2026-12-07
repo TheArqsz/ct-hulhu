@@ -186,6 +186,9 @@ func (wp *WorkerPool) fetchWithRetry(ctx context.Context, item workItem, results
 
 		resp, err := wp.client.GetRawEntries(ctx, currentStart, item.end)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			wp.errCount.Add(1)
 			dropped := item.end - currentStart + 1
 			wp.droppedEntries.Add(dropped)

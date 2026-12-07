@@ -105,6 +105,29 @@ func TestFetchRange_ContextCancel(t *testing.T) {
 	}
 }
 
+func TestFetchRange_CancelInFlightNotDropped(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, 10*time.Second, 0)
+	pool := NewWorkerPool(client, 10, 1, 0)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	results := make(chan EntryBatch, 10)
+	_ = pool.FetchRange(ctx, 0, 10, results)
+
+	if dropped := pool.DroppedEntries(); dropped != 0 {
+		t.Errorf("DroppedEntries() = %d after cancellation, want 0", dropped)
+	}
+}
+
 func TestFetchRange_ServerError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
