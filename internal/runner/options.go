@@ -82,8 +82,8 @@ type Options struct {
 func ParseOptions() *Options {
 	opts := &Options{}
 
-	flag.Var(&opts.Domain, "d", "target domain(s) to filter (comma-separated, can be repeated, - reads stdin)")
-	flag.Var(&opts.Domain, "domain", "target domain(s) to filter (comma-separated, can be repeated, - reads stdin)")
+	flag.Var(&opts.Domain, "d", "target domain(s) or IP(s) to filter (comma-separated, can be repeated, - reads stdin)")
+	flag.Var(&opts.Domain, "domain", "target domain(s) or IP(s) to filter (comma-separated, can be repeated, - reads stdin)")
 	flag.Var(pathValue{&opts.DomainFile}, "df", "file containing target domains (one per line)")
 
 	flag.Var(&opts.LogURL, "lu", "CT log URL(s) to scrape (comma-separated, can be repeated)")
@@ -224,7 +224,7 @@ func defaultStateDir() string {
 func printFlags() {
 	w := os.Stderr
 	fmt.Fprintf(w, "\nTARGET:\n")
-	fmt.Fprintf(w, "  -d, -domain string[]        target domain(s) to filter (comma-separated, - reads stdin)\n")
+	fmt.Fprintf(w, "  -d, -domain string[]        target domain(s) or IP(s) to filter (comma-separated, - reads stdin)\n")
 	fmt.Fprintf(w, "  -df string                  file containing target domains (one per line)\n")
 
 	fmt.Fprintf(w, "\nLOG SELECTION:\n")

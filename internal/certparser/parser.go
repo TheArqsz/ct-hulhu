@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -25,15 +26,21 @@ func NormalizeDomain(s string) (string, error) {
 	if d == "" {
 		return "", fmt.Errorf("invalid domain filter %q", s)
 	}
+	if addr, err := netip.ParseAddr(d); err == nil {
+		return addr.Unmap().String(), nil
+	}
 	return d, nil
 }
 
 func New(domains []string) *Parser {
 	lower := make([]string, len(domains))
-	lowerBytes := make([][]byte, len(domains))
+	lowerBytes := make([][]byte, 0, len(domains))
 	for i, d := range domains {
 		lower[i] = strings.ToLower(strings.TrimPrefix(d, "."))
-		lowerBytes[i] = []byte(lower[i])
+		lowerBytes = append(lowerBytes, []byte(lower[i]))
+		if addr, err := netip.ParseAddr(lower[i]); err == nil {
+			lowerBytes = append(lowerBytes, addr.AsSlice())
+		}
 	}
 	return &Parser{
 		domainFilter:      lower,
@@ -62,15 +69,18 @@ func (p *Parser) ParseEntry(entry ctlog.RawEntry, index int64, logURL string) (*
 		if !p.resultMatchesDomain(result) {
 			return nil, nil
 		}
-		result.MatchedDomains = p.matchedDomains(result.Domains)
+		result.MatchedDomains = p.matchedDomains(result)
 	}
 
 	return result, nil
 }
 
-func (p *Parser) matchedDomains(domains []string) []string {
+func (p *Parser) matchedDomains(result *ctlog.CertResult) []string {
+	if p.ipMatches(result.IPs) {
+		return result.Domains
+	}
 	matched := []string{}
-	for _, domain := range domains {
+	for _, domain := range result.Domains {
 		for _, filter := range p.domainFilter {
 			if matchesDomain(domain, filter) {
 				matched = append(matched, domain)
@@ -312,7 +322,11 @@ func (p *Parser) resultMatchesDomain(result *ctlog.CertResult) bool {
 			}
 		}
 	}
-	for _, ip := range result.IPs {
+	return p.ipMatches(result.IPs)
+}
+
+func (p *Parser) ipMatches(ips []string) bool {
+	for _, ip := range ips {
 		if slices.Contains(p.domainFilter, ip) {
 			return true
 		}

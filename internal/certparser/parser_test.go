@@ -12,6 +12,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -598,5 +599,82 @@ func TestParseEntry_TrailingDotFilter(t *testing.T) {
 	}
 	if result == nil {
 		t.Fatal("expected result for trailing-dot filter")
+	}
+}
+
+func TestNormalizeDomain_IP(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"203.0.113.7", "203.0.113.7"},
+		{"::ffff:203.0.113.7", "203.0.113.7"},
+		{"2001:0DB8:0:0::1", "2001:db8::1"},
+	}
+	for _, tt := range tests {
+		got, err := NormalizeDomain(tt.in)
+		if err != nil {
+			t.Errorf("NormalizeDomain(%q) error: %v", tt.in, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("NormalizeDomain(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestParseEntry_IPv4SANFilter(t *testing.T) {
+	der := makeTestCert(t, "app.example.com", nil, []net.IP{net.ParseIP("203.0.113.7")}, nil)
+	leaf := makeX509Leaf(t, der)
+
+	filter, err := NormalizeDomain("203.0.113.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := New([]string{filter}).ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result == nil {
+		t.Fatal("expected result for IPv4 SAN filter")
+	}
+}
+
+func TestParseEntry_IPv6SANNonCanonicalFilter(t *testing.T) {
+	der := makeTestCert(t, "app.example.com", nil, []net.IP{net.ParseIP("2001:db8::1")}, nil)
+	leaf := makeX509Leaf(t, der)
+
+	filter, err := NormalizeDomain("2001:0DB8:0000::0001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := New([]string{filter}).ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result == nil {
+		t.Fatal("expected result for IPv6 SAN filter")
+	}
+}
+
+func TestParseEntry_IPMatchReturnsAllNames(t *testing.T) {
+	der := makeTestCert(t, "app.example.com", []string{"app.example.com", "other.net"},
+		[]net.IP{net.ParseIP("203.0.113.7")}, nil)
+	leaf := makeX509Leaf(t, der)
+
+	result, err := New([]string{"203.0.113.7"}).ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result == nil {
+		t.Fatal("expected result for IP filter")
+	}
+	slices.Sort(result.Domains)
+	slices.Sort(result.MatchedDomains)
+	if !slices.Equal(result.MatchedDomains, result.Domains) {
+		t.Errorf("MatchedDomains = %v, want all Domains %v", result.MatchedDomains, result.Domains)
+	}
+	if len(result.Domains) != 2 {
+		t.Errorf("Domains = %v, want 2 names", result.Domains)
 	}
 }
