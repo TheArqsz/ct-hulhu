@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -77,6 +78,36 @@ func TestFetchRange_FromSource(t *testing.T) {
 	}
 	if total != 5 {
 		t.Errorf("delivered %d entries, want 5", total)
+	}
+}
+
+func TestFetchRange_AlignedBatches(t *testing.T) {
+	source := &fakeSource{}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 5, 27, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+
+	want := [][2]int64{{5, 9}, {10, 19}, {20, 26}}
+	if !slices.Equal(source.requests, want) {
+		t.Errorf("requests = %v, want %v", source.requests, want)
+	}
+
+	seen := make(map[int64]int)
+	for b := range results {
+		for i := range b.Entries {
+			seen[b.StartIndex+int64(i)]++
+		}
+	}
+	for idx := int64(5); idx < 27; idx++ {
+		if seen[idx] != 1 {
+			t.Errorf("index %d delivered %d times, want 1", idx, seen[idx])
+		}
+	}
+	if len(seen) != 22 {
+		t.Errorf("delivered %d distinct indices, want 22", len(seen))
 	}
 }
 

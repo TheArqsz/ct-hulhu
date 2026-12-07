@@ -66,16 +66,15 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 
 	go func() {
 		defer close(work)
-		for pos := start; pos < end; pos += int64(wp.batchSize) {
-			batchEnd := pos + int64(wp.batchSize) - 1
-			if batchEnd >= end {
-				batchEnd = end - 1
-			}
+		batchSize := int64(wp.batchSize)
+		for pos := start; pos < end; {
+			batchEnd := min((pos/batchSize+1)*batchSize, end) - 1
 			select {
 			case work <- workItem{start: pos, end: batchEnd}:
 			case <-ctx.Done():
 				return
 			}
+			pos = batchEnd + 1
 		}
 	}()
 
