@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/TheArqsz/ct-hulhu/internal/certparser"
@@ -43,10 +44,11 @@ func (r *Runner) Run() error {
 	defer cancel()
 
 	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, os.Interrupt)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sigChan
-		log.Warning("interrupt received, shutting down gracefully...")
+		signal.Stop(sigChan)
+		log.Warning("interrupt received, shutting down gracefully (second Ctrl+C forces exit)...")
 		cancel()
 	}()
 
