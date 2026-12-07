@@ -93,7 +93,7 @@ Monitor starts at the current tree position (no history replay) and polls `get-s
 
 ### Pipeline integration
 
-ct-hulhu follows simple rule: data goes to stdout, everything else goes to stderr. Use `-silent` for clean piping. The exit status is non-zero if no log could be scraped.
+ct-hulhu follows simple rule: data goes to stdout, everything else goes to stderr. Use `-silent` for clean piping. The exit status is non-zero if no log could be scraped or the output could not be written.
 
 ```bash
 # Subdomain enum -> HTTP probe -> vuln scan
