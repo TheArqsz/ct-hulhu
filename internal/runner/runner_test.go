@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -417,16 +419,23 @@ func TestParseBatch_CountsParseFailures(t *testing.T) {
 }
 
 type fakeCTLog struct {
-	srv    *httptest.Server
-	mu     sync.Mutex
-	starts []int64
+	srv      *httptest.Server
+	mu       sync.Mutex
+	starts   []int64
+	sthCalls atomic.Int64
+	sthLimit atomic.Int64
 }
 
 func newFakeCTLog(t *testing.T, treeSize int64, respond func(start, end int64) int) *fakeCTLog {
 	t.Helper()
 	f := &fakeCTLog{}
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ct/v1/get-sth" {
+			n := f.sthCalls.Add(1)
+			if lim := f.sthLimit.Load(); lim > 0 && n > lim {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			fmt.Fprintf(w, `{"tree_size":%d}`, treeSize)
 			return
 		}
@@ -446,7 +455,24 @@ func newFakeCTLog(t *testing.T, treeSize int64, respond func(start, end int64) i
 		fmt.Fprintf(w, `{"entries":[%s]}`, strings.Join(entries, ","))
 	}))
 	t.Cleanup(f.srv.Close)
+	trustFakeCTLogs(t, f.srv)
 	return f
+}
+
+var trustFakeCTLogsOnce sync.Once
+
+func trustFakeCTLogs(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	trustFakeCTLogsOnce.Do(func() {
+		path := filepath.Join(t.TempDir(), "ca.pem")
+		data := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Setenv("SSL_CERT_FILE", path); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func (f *fakeCTLog) requestedStarts() []int64 {
@@ -455,7 +481,7 @@ func (f *fakeCTLog) requestedStarts() []int64 {
 	return append([]int64(nil), f.starts...)
 }
 
-func scrapeFakeLog(t *testing.T, logURL, stateDir string) {
+func scrapeFakeLog(t *testing.T, logURL, stateDir string) error {
 	t.Helper()
 	configureLogger(true, false, true)
 	outPath := filepath.Join(t.TempDir(), "out.txt")
@@ -476,9 +502,75 @@ func scrapeFakeLog(t *testing.T, logURL, stateDir string) {
 	defer writer.Close()
 
 	r := New(opts)
-	if err := r.scrapeLog(context.Background(), logTarget{url: logURL}, certparser.New(nil), writer); err != nil {
-		t.Fatalf("scrapeLog() error: %v", err)
-	}
+	return r.scrapeLog(context.Background(), logTarget{url: logURL}, certparser.New(nil), writer)
+}
+
+func scrapeFakeLogs(t *testing.T, ctx context.Context, logURLs ...string) error {
+	t.Helper()
+	configureLogger(true, false, true)
+	r := New(&Options{
+		Start:     -1,
+		Timeout:   5,
+		Retries:   0,
+		BatchSize: 10,
+		Workers:   4,
+		StateDir:  t.TempDir(),
+		Output:    filepath.Join(t.TempDir(), "out.txt"),
+		Fields:    "domains",
+		LogURL:    logURLs,
+	})
+	return r.scrape(ctx)
+}
+
+func TestScrape_AllLogsFailed(t *testing.T) {
+	const treeSize = 40
+	ok := func(start, end int64) int { return http.StatusOK }
+	fail := func(start, end int64) int { return http.StatusInternalServerError }
+
+	t.Run("every get-entries fails", func(t *testing.T) {
+		srv := newFakeCTLog(t, treeSize, fail)
+		err := scrapeFakeLogs(t, context.Background(), srv.srv.URL)
+		if err == nil || !strings.Contains(err.Error(), "all 1 logs failed") {
+			t.Errorf("scrape() = %v, want all 1 logs failed", err)
+		}
+	})
+
+	t.Run("one good and one failing log", func(t *testing.T) {
+		good := newFakeCTLog(t, treeSize, ok)
+		bad := newFakeCTLog(t, treeSize, fail)
+		if err := scrapeFakeLogs(t, context.Background(), good.srv.URL, bad.srv.URL); err != nil {
+			t.Errorf("scrape() error: %v", err)
+		}
+	})
+
+	t.Run("tree size fails after detection", func(t *testing.T) {
+		srv := newFakeCTLog(t, treeSize, ok)
+		r := New(&Options{Timeout: 5})
+		before := srv.sthCalls.Load()
+		if _, err := r.probeLog(context.Background(), srv.srv.URL); err != nil {
+			t.Fatal(err)
+		}
+		after := srv.sthCalls.Load()
+		srv.sthLimit.Store(after + (after - before))
+		err := scrapeFakeLogs(t, context.Background(), srv.srv.URL)
+		if err == nil || !strings.Contains(err.Error(), "all 1 logs failed") {
+			t.Errorf("scrape() = %v, want all 1 logs failed", err)
+		}
+	})
+
+	t.Run("cancelled during the only log", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
+			if end > 0 {
+				cancel()
+			}
+			return http.StatusInternalServerError
+		})
+		if err := scrapeFakeLogs(t, ctx, srv.srv.URL); err != nil {
+			t.Errorf("scrape() error = %v, want nil when cancelled", err)
+		}
+	})
 }
 
 func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {
@@ -489,7 +581,9 @@ func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {
 			return http.StatusInternalServerError
 		})
 		stateDir := t.TempDir()
-		scrapeFakeLog(t, srv.srv.URL, stateDir)
+		if err := scrapeFakeLog(t, srv.srv.URL, stateDir); err == nil {
+			t.Error("scrapeLog() = nil, want error when no entries were fetched")
+		}
 
 		r := &Runner{opts: &Options{StateDir: stateDir}}
 		if p := r.loadProgress(srv.srv.URL); p != nil {
@@ -505,7 +599,9 @@ func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {
 			return http.StatusOK
 		})
 		stateDir := t.TempDir()
-		scrapeFakeLog(t, srv.srv.URL, stateDir)
+		if err := scrapeFakeLog(t, srv.srv.URL, stateDir); err != nil {
+			t.Fatal(err)
+		}
 
 		r := &Runner{opts: &Options{StateDir: stateDir}}
 		p := r.loadProgress(srv.srv.URL)
@@ -537,7 +633,9 @@ func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {
 			return http.StatusOK
 		})
 		stateDir := t.TempDir()
-		scrapeFakeLog(t, srv.srv.URL, stateDir)
+		if err := scrapeFakeLog(t, srv.srv.URL, stateDir); err != nil {
+			t.Fatal(err)
+		}
 
 		r := &Runner{opts: &Options{StateDir: stateDir}}
 		p := r.loadProgress(srv.srv.URL)
@@ -560,7 +658,9 @@ func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {
 		seed := &Runner{opts: &Options{StateDir: stateDir}}
 		seed.saveProgress(srv.srv.URL, treeSize, 0, 1)
 
-		scrapeFakeLog(t, srv.srv.URL, stateDir)
+		if err := scrapeFakeLog(t, srv.srv.URL, stateDir); err != nil {
+			t.Fatal(err)
+		}
 
 		for _, start := range srv.requestedStarts() {
 			if start == 0 {

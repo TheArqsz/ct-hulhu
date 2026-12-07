@@ -156,14 +156,19 @@ func (r *Runner) scrape(ctx context.Context) error {
 		log.Info("filtering for domains: %s", strings.Join(domains, ", "))
 	}
 
+	failed := 0
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := r.scrapeLog(ctx, target, parser, writer); err != nil {
 			log.Warning("error scraping %s: %v", target.url, err)
-			continue
+			failed++
 		}
+	}
+
+	if failed == len(targets) && ctx.Err() == nil {
+		return fmt.Errorf("all %d logs failed", len(targets))
 	}
 
 	log.Success("done - %d unique results written", writer.Stats())
@@ -308,6 +313,9 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 
 	if err != nil {
 		return err
+	}
+	if processed.Load() == 0 {
+		return fmt.Errorf("no entries fetched")
 	}
 
 	elapsed := time.Since(startTime)

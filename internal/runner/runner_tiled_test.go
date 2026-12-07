@@ -27,7 +27,8 @@ func TestScrapeLog_TiledTargetReadsTiles(t *testing.T) {
 		case "/checkpoint":
 			w.Write([]byte("log.example.com/2027h1\n5\nhash\n\n"))
 		default:
-			w.Write(nil)
+			const minimalLeaf = 8 + 2 + 3 + 2 + 2
+			w.Write(make([]byte, 5*minimalLeaf))
 		}
 	}))
 	defer srv.Close()
