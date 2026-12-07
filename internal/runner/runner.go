@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -393,6 +395,7 @@ func (r *Runner) monitor(ctx context.Context) error {
 
 	var treeMu sync.Mutex
 	lastTreeSize := make(map[string]int64)
+	gaps := make(map[string][]ctlog.Range)
 	sources := make(map[string]ctlog.Source)
 	monitored := make(map[string]logTarget)
 
@@ -434,37 +437,26 @@ func (r *Runner) monitor(ctx context.Context) error {
 		var wg sync.WaitGroup
 		monitorSem := make(chan struct{}, r.opts.Workers)
 		treeMu.Lock()
-		snapshot := make(map[string]int64, len(lastTreeSize))
-		maps.Copy(snapshot, lastTreeSize)
+		urls := slices.Collect(maps.Keys(lastTreeSize))
 		treeMu.Unlock()
-		for logURL, prevSize := range snapshot {
+		for _, logURL := range urls {
 			wg.Add(1)
 			monitorSem <- struct{}{}
-			go func(logURL string, prevSize int64) {
+			go func(logURL string) {
 				defer func() { <-monitorSem }()
 				defer wg.Done()
 
-				source := sources[logURL]
-				newSize, err := source.TreeSize(ctx)
-				if err != nil {
-					log.Debug("poll error for %s: %v", logURL, err)
-					return
-				}
+				treeMu.Lock()
+				prevSize, prevGaps := lastTreeSize[logURL], gaps[logURL]
+				treeMu.Unlock()
 
-				if newSize <= prevSize {
-					return
-				}
+				newSize, remaining := r.pollLog(ctx, sources[logURL], monitored[logURL], prevSize, prevGaps, parser, writer)
 
-				delta := newSize - prevSize
-				log.Info("[%s] %d new entries (tree %d -> %d)",
-					truncate(logURL, 40), delta, prevSize, newSize)
-
-				r.fetchAndProcess(ctx, source, monitored[logURL], prevSize, newSize, parser, writer)
-				writer.Flush()
 				treeMu.Lock()
 				lastTreeSize[logURL] = newSize
+				gaps[logURL] = remaining
 				treeMu.Unlock()
-			}(logURL, prevSize)
+			}(logURL)
 		}
 		wg.Wait()
 	}
@@ -473,15 +465,95 @@ func (r *Runner) monitor(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			treeMu.Lock()
+			var missing int64
+			for _, rs := range gaps {
+				missing += countEntries(rs)
+			}
+			treeMu.Unlock()
+			if missing > 0 {
+				log.Warning("monitor stopped with %d failed entries not recovered", missing)
+			}
 			log.Success("monitor stopped - %d unique results written", writer.Stats())
 			return nil
 		case <-ticker.C:
-			if err := ctx.Err(); err != nil {
-				return nil
-			}
 			poll()
 		}
 	}
+}
+
+// pollLog fetches new entries and any gaps left by earlier polls. It returns the
+// position to continue from and the ranges that still failed.
+func (r *Runner) pollLog(
+	ctx context.Context,
+	source ctlog.Source,
+	target logTarget,
+	prevSize int64,
+	gaps []ctlog.Range,
+	parser *certparser.Parser,
+	writer *output.Writer,
+) (int64, []ctlog.Range) {
+	logURL := target.url
+	newSize, err := source.TreeSize(ctx)
+	if err != nil {
+		log.Debug("poll error for %s: %v", logURL, err)
+		return prevSize, gaps
+	}
+
+	pending := slices.Clone(gaps)
+	if newSize > prevSize {
+		log.Info("[%s] %d new entries (tree %d -> %d)",
+			truncate(logURL, 40), newSize-prevSize, prevSize, newSize)
+		pending = append(pending, ctlog.Range{Start: prevSize, End: newSize})
+	}
+	pos := max(prevSize, newSize)
+	if len(pending) == 0 {
+		return pos, nil
+	}
+	pending = mergeRanges(pending)
+
+	var failed []ctlog.Range
+	for _, rg := range pending {
+		if ctx.Err() != nil {
+			break
+		}
+		failed = append(failed, r.fetchAndProcess(ctx, source, target, rg.Start, rg.End, parser, writer)...)
+	}
+	writer.Flush()
+	if ctx.Err() != nil {
+		return prevSize, gaps
+	}
+	failed = mergeRanges(failed)
+
+	if len(failed) > 0 {
+		log.Warning("[%s] %d entries not fetched, will retry", truncate(logURL, 40), countEntries(failed))
+	}
+	if len(gaps) > 0 && len(failed) == 0 {
+		log.Info("[%s] fetched %d previously failed entries", truncate(logURL, 40), countEntries(gaps))
+	}
+	return pos, failed
+}
+
+// mergeRanges sorts rs in place and coalesces overlapping or adjacent ranges.
+func mergeRanges(rs []ctlog.Range) []ctlog.Range {
+	slices.SortFunc(rs, func(a, b ctlog.Range) int { return cmp.Compare(a.Start, b.Start) })
+	var out []ctlog.Range
+	for _, rg := range rs {
+		if n := len(out); n > 0 && rg.Start <= out[n-1].End {
+			out[n-1].End = max(out[n-1].End, rg.End)
+			continue
+		}
+		out = append(out, rg)
+	}
+	return out
+}
+
+func countEntries(rs []ctlog.Range) int64 {
+	var n int64
+	for _, rg := range rs {
+		n += rg.End - rg.Start
+	}
+	return n
 }
 
 func (r *Runner) fetchAndProcess(
@@ -491,7 +563,7 @@ func (r *Runner) fetchAndProcess(
 	start, end int64,
 	parser *certparser.Parser,
 	writer *output.Writer,
-) {
+) []ctlog.Range {
 	logURL := target.url
 	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers, r.opts.RateLimit)
 	pool.SetDebugLog(log.Debug)
@@ -515,6 +587,7 @@ func (r *Runner) fetchAndProcess(
 	if err := <-fetchErr; err != nil {
 		log.Debug("fetch error for %s: %v", logURL, err)
 	}
+	return pool.DroppedRanges()
 }
 
 func (r *Runner) newParseSem() chan struct{} {
