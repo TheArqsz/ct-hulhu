@@ -24,6 +24,7 @@ type Writer struct {
 	fields      string
 	seen        map[string]struct{}
 	dedupWarned bool
+	written     int
 }
 
 func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput bool) (*Writer, error) {
@@ -92,6 +93,7 @@ func (w *Writer) writeUnique(prefix string, items []string, sanitize bool) {
 			item = Sanitize(item)
 		}
 		fmt.Fprintln(w.bw, item)
+		w.written++
 	}
 }
 
@@ -122,6 +124,7 @@ func (w *Writer) writeCertLine(result *ctlog.CertResult) {
 		Sanitize(result.Issuer),
 		domains,
 	)
+	w.written++
 }
 
 type JSONResult struct {
@@ -169,6 +172,7 @@ func (w *Writer) writeJSON(result *ctlog.CertResult) {
 	}
 	_, _ = w.bw.Write(data)
 	_ = w.bw.WriteByte('\n')
+	w.written++
 }
 
 func (w *Writer) Close() error {
@@ -192,7 +196,7 @@ func (w *Writer) Flush() error {
 func (w *Writer) Stats() (total int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return len(w.seen)
+	return w.written
 }
 
 func (w *Writer) checkDedupLimit() {

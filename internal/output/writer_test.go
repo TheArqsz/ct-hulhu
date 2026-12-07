@@ -412,3 +412,60 @@ func TestWriter_AppendCreatesMissingFile(t *testing.T) {
 		t.Errorf("expected 1 line in new file, got %v", lines)
 	}
 }
+
+func TestWriter_StatsCountsWrittenLines(t *testing.T) {
+	modes := []struct {
+		name     string
+		fields   string
+		jsonMode bool
+	}{
+		{"domains", "domains", false},
+		{"certs", "certs", false},
+		{"json", "domains", true},
+	}
+	for _, m := range modes {
+		t.Run(m.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "out.txt")
+			w, err := NewWriter(path, m.jsonMode, m.fields, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			first := testResult([]string{"a.example.com"})
+			second := testResult([]string{"b.example.com"})
+			second.Index = 2
+			w.WriteResult(first)
+			w.WriteResult(first)
+			w.WriteResult(second)
+
+			if got := w.Stats(); got != 2 {
+				t.Errorf("Stats() = %d, want 2 written lines", got)
+			}
+			_ = w.Close()
+		})
+	}
+}
+
+func TestWriter_StatsCountsWrittenLinesAtDedupCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.txt")
+	w, err := NewWriter(path, false, "domains", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxDedup {
+		w.seen[strconv.Itoa(i)] = struct{}{}
+	}
+
+	captureStderr(t, func() {
+		for i := range 3 {
+			r := testResult([]string{"h" + strconv.Itoa(i) + ".example.com"})
+			r.Index = int64(i)
+			w.WriteResult(r)
+		}
+	})
+
+	if got := w.Stats(); got != 3 {
+		t.Errorf("Stats() = %d, want 3 written lines past the dedup cap", got)
+	}
+	_ = w.Close()
+}

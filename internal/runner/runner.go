@@ -166,7 +166,7 @@ func (r *Runner) scrape(ctx context.Context) error {
 		return fmt.Errorf("closing output: %w", err)
 	}
 
-	log.Success("done - %d unique results written", writer.Stats())
+	log.Success("done - %d results written", writer.Stats())
 	return nil
 }
 
@@ -510,7 +510,7 @@ func (r *Runner) monitor(ctx context.Context) error {
 			if err := writer.Close(); err != nil {
 				return fmt.Errorf("closing output: %w", err)
 			}
-			log.Success("monitor stopped - %d unique results written", writer.Stats())
+			log.Success("monitor stopped - %d results written", writer.Stats())
 			return nil
 		case <-ticker.C:
 			poll()
