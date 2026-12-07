@@ -1,3 +1,11 @@
+## [1.1.2](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.1...v1.1.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ctlog:** retry failed batches before dropping them ([1be5c9a](https://github.com/TheArqsz/ct-hulhu/commit/1be5c9aff73a11b053c49e23663b01ced30613de))
+* **runner:** re-fetch entries monitor failed to get ([735de6b](https://github.com/TheArqsz/ct-hulhu/commit/735de6b51407c22ef0789cd189c17d9564af0769))
+
 ## [1.1.1](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.0...v1.1.1) (2026-12-07)
 
 
