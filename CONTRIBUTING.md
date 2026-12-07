@@ -75,8 +75,8 @@ For local testing against a real CT log:
 
 ```bash
 # Small test: grab 100 entries from the end of a Google log
-go run ./cmd/ct-hulhu/ -lu https://ct.googleapis.com/logs/us1/argon2025h1/ -from-end -n 100 -v
+go run ./cmd/ct-hulhu/ -lu https://ct.cloudflare.com/logs/nimbus2027/ -from-end -n 100 -v
 
 # With domain filter
-go run ./cmd/ct-hulhu/ -lu https://ct.googleapis.com/logs/us1/argon2025h1/ -from-end -n 10000 -d google.com -v
+go run ./cmd/ct-hulhu/ -lu https://ct.cloudflare.com/logs/nimbus2027/ -from-end -n 10000 -d google.com -v
 ```

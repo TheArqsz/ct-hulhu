@@ -47,10 +47,10 @@ ct-hulhu -ls -json              # JSON output for scripting
 
 ```bash
 # Last 10k entries from a log, filter for your target
-ct-hulhu -lu https://ct.googleapis.com/logs/us1/argon2025h1/ -d example.com -from-end -n 10000
+ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -d example.com -from-end -n 10000
 
 # First 50k entries, all domains, JSON output
-ct-hulhu -lu https://ct.googleapis.com/logs/us1/argon2025h1/ -n 50000 -json
+ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -n 50000 -json
 ```
 
 ### Auto-discover logs
@@ -67,7 +67,7 @@ Watch CT logs for new certificates in real-time:
 
 ```bash
 # Monitor a log, output new domains matching example.com
-ct-hulhu -m -d example.com -lu https://ct.googleapis.com/logs/us1/argon2025h1/
+ct-hulhu -m -d example.com -lu https://ct.cloudflare.com/logs/nimbus2027/
 
 # Poll every 5 seconds, silent mode for piping
 ct-hulhu -m -d example.com -pi 5 -silent
@@ -189,7 +189,7 @@ With `-d`, plain text prints only the matching names; JSON keeps every name on t
 
 **JSON lines** (`-json`) - full certificate metadata per line:
 ```json
-{"domains":["sub.example.com","*.example.com"],"cn":"sub.example.com","issuer":"Let's Encrypt","not_before":"2025-01-01T00:00:00Z","not_after":"2025-04-01T00:00:00Z","serial":"abc123","is_precert":true,"log_url":"https://ct.googleapis.com/logs/us1/argon2025h1/","index":12345}
+{"domains":["sub.example.com","*.example.com"],"cn":"sub.example.com","issuer":"Let's Encrypt","not_before":"2025-01-01T00:00:00Z","not_after":"2025-04-01T00:00:00Z","serial":"abc123","is_precert":true,"log_url":"https://ct.cloudflare.com/logs/nimbus2027/","index":12345}
 ```
 
 **Other field modes** (`-f`):
