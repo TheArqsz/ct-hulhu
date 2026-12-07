@@ -1,3 +1,10 @@
+## [1.1.1](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.0...v1.1.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **runner:** exit with an error when every log fails ([a807413](https://github.com/TheArqsz/ct-hulhu/commit/a8074136089a16f85a47a7262918a47a618fc6c4))
+
 ## [1.1.0](https://github.com/TheArqsz/ct-hulhu/compare/v1.0.0...v1.1.0) (2026-12-07)
 
 
