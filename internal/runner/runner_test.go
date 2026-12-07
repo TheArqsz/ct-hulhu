@@ -575,3 +575,37 @@ func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {
 		}
 	})
 }
+
+func TestSaveProgress_FailureWarnsAndLeavesNoTempFile(t *testing.T) {
+	dir := t.TempDir()
+	r := &Runner{opts: &Options{StateDir: dir}}
+	logURL := "https://ct.example.com/log/"
+	if err := os.Mkdir(r.stateFilePath(logURL), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	os.Stderr = stderr
+	configureLogger(false, false, true)
+	t.Cleanup(func() {
+		os.Stderr = origStderr
+		configureLogger(true, false, true)
+	})
+
+	r.saveProgress(logURL, 100, 50, 51)
+
+	os.Stderr = origStderr
+	out, _ := os.ReadFile(stderr.Name())
+	if !strings.Contains(string(out), "failed to write resume state") {
+		t.Errorf("expected a warning about the failed save, got %q", out)
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Errorf("expected only the blocking directory in state dir, got %d entries", len(entries))
+	}
+}

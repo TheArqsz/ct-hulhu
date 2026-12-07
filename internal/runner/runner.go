@@ -622,19 +622,35 @@ func (r *Runner) saveProgress(logURL string, treeSize, lastIndex, entriesDone in
 
 	data, err := json.Marshal(progress)
 	if err != nil {
-		log.Debug("failed to marshal progress: %v", err)
+		log.Warning("failed to marshal progress: %v", err)
 		return
 	}
 
 	if err := os.MkdirAll(r.opts.StateDir, 0o700); err != nil {
-		log.Debug("failed to create state directory: %v", err)
+		log.Warning("failed to create state directory: %v", err)
 		return
 	}
 
-	path := r.stateFilePath(logURL)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		log.Debug("failed to write state file: %v", err)
+	if err := writeFileAtomic(r.stateFilePath(logURL), data); err != nil {
+		log.Warning("failed to write resume state: %v", err)
 	}
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func (r *Runner) stateFilePath(logURL string) string {
