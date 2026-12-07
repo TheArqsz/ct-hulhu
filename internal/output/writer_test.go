@@ -33,7 +33,7 @@ func testResult(domains []string) *ctlog.CertResult {
 func TestWriter_DomainDedup(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "domains")
+	w, err := NewWriter(path, false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestWriter_DomainDedup(t *testing.T) {
 func TestWriter_IPOutput(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "ips")
+	w, err := NewWriter(path, false, "ips", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestWriter_IPOutput(t *testing.T) {
 func TestWriter_EmailOutput(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "emails")
+	w, err := NewWriter(path, false, "emails", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestWriter_EmailOutput(t *testing.T) {
 func TestWriter_AllFields(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "all")
+	w, err := NewWriter(path, false, "all", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestWriter_AllFields(t *testing.T) {
 func TestWriter_MatchedDomainsOnly(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "domains")
+	w, err := NewWriter(path, false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestWriter_MatchedDomainsOnly(t *testing.T) {
 func TestWriter_MatchedDomainsEmptyPrintsNoDomains(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "domains")
+	w, err := NewWriter(path, false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestWriter_MatchedDomainsEmptyPrintsNoDomains(t *testing.T) {
 func TestWriter_JSONKeepsAllDomains(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
-	w, err := NewWriter(path, true, "domains")
+	w, err := NewWriter(path, true, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestWriter_JSONKeepsAllDomains(t *testing.T) {
 func TestWriter_CertLine(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "certs")
+	w, err := NewWriter(path, false, "certs", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestWriter_CertLine(t *testing.T) {
 func TestWriter_JSONMode(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
-	w, err := NewWriter(path, true, "domains")
+	w, err := NewWriter(path, true, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestWriter_JSONMode(t *testing.T) {
 func TestWriter_JSONMode_EmptySerial(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
-	w, err := NewWriter(path, true, "domains")
+	w, err := NewWriter(path, true, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestWriter_JSONMode_EmptySerial(t *testing.T) {
 }
 
 func TestWriter_Stdout(t *testing.T) {
-	w, err := NewWriter("", false, "domains")
+	w, err := NewWriter("", false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestWriter_Stdout(t *testing.T) {
 func TestWriter_Stats(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "domains")
+	w, err := NewWriter(path, false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestWriter_Stats(t *testing.T) {
 func TestWriter_FlushOnClose(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")
-	w, err := NewWriter(path, false, "domains")
+	w, err := NewWriter(path, false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func nonEmptyLines(s string) []string {
 func TestWriter_JSONMode_SameSerialDifferentIndex(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
-	w, err := NewWriter(path, true, "domains")
+	w, err := NewWriter(path, true, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,5 +374,41 @@ func TestWriter_JSONMode_SameSerialDifferentIndex(t *testing.T) {
 	lines := nonEmptyLines(string(data))
 	if len(lines) != 2 {
 		t.Errorf("expected 2 JSON lines for precert and final cert sharing a serial, got %d", len(lines))
+	}
+}
+
+func TestWriter_AppendKeepsExistingOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.txt")
+	if err := os.WriteFile(path, []byte("existing.example.org\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := NewWriter(path, false, "domains", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteResult(testResult([]string{"example.com"}))
+	w.Close()
+
+	data, _ := os.ReadFile(path)
+	lines := nonEmptyLines(string(data))
+	if len(lines) != 2 || lines[0] != "existing.example.org" || lines[1] != "example.com" {
+		t.Errorf("unexpected output after append: %v", lines)
+	}
+}
+
+func TestWriter_AppendCreatesMissingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.txt")
+
+	w, err := NewWriter(path, false, "domains", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteResult(testResult([]string{"example.com"}))
+	w.Close()
+
+	data, _ := os.ReadFile(path)
+	if lines := nonEmptyLines(string(data)); len(lines) != 1 {
+		t.Errorf("expected 1 line in new file, got %v", lines)
 	}
 }

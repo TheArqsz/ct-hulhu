@@ -131,7 +131,7 @@ func (r *Runner) scrape(ctx context.Context) error {
 		return fmt.Errorf("no CT logs to scrape - use -lu <url> to specify a log or omit to auto-discover")
 	}
 
-	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields)
+	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields, r.opts.Resume)
 	if err != nil {
 		return err
 	}
@@ -326,7 +326,7 @@ func (r *Runner) monitor(ctx context.Context) error {
 		return fmt.Errorf("no CT logs to monitor - use -lu <url> to specify a log or omit to auto-discover")
 	}
 
-	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields)
+	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields, r.opts.Resume)
 	if err != nil {
 		return err
 	}

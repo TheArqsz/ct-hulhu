@@ -24,7 +24,7 @@ type Writer struct {
 	dedupWarned bool
 }
 
-func NewWriter(outputPath string, jsonMode bool, fields string) (*Writer, error) {
+func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput bool) (*Writer, error) {
 	w := &Writer{
 		jsonMode: jsonMode,
 		fields:   fields,
@@ -32,7 +32,11 @@ func NewWriter(outputPath string, jsonMode bool, fields string) (*Writer, error)
 	}
 
 	if outputPath != "" {
-		f, err := os.Create(outputPath)
+		flag := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		if appendOutput {
+			flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+		}
+		f, err := os.OpenFile(outputPath, flag, 0o666)
 		if err != nil {
 			return nil, fmt.Errorf("creating output file: %w", err)
 		}

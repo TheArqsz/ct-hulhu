@@ -103,7 +103,7 @@ ct-hulhu -lu <log-url> -d example.com -resume
 # Ctrl+C anytime, run the same command again to continue
 ```
 
-State is saved to `~/.ct-hulhu/` per log URL.
+State is saved to `~/.ct-hulhu/` per log URL. With `-resume`, `-o` output is appended to instead of overwritten.
 
 ## Flags
 

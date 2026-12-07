@@ -397,7 +397,7 @@ func TestGetVersion_StripsVPrefix(t *testing.T) {
 }
 
 func TestParseBatch_CountsParseFailures(t *testing.T) {
-	writer, err := output.NewWriter(filepath.Join(t.TempDir(), "out.txt"), false, "domains")
+	writer, err := output.NewWriter(filepath.Join(t.TempDir(), "out.txt"), false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +470,7 @@ func scrapeFakeLog(t *testing.T, logURL, stateDir string) {
 		StateDir:  stateDir,
 		Output:    outPath,
 	}
-	writer, err := output.NewWriter(outPath, false, "domains")
+	writer, err := output.NewWriter(outPath, false, "domains", false)
 	if err != nil {
 		t.Fatal(err)
 	}
