@@ -4,6 +4,11 @@
 <h1>ct-hulhu</h1>
 
 <p>Simple Certificate Transparency log parser built for recon.</p>
+<p>
+<a href="https://github.com/TheArqsz/ct-hulhu/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/TheArqsz/ct-hulhu/ci.yml?branch=main&label=CI&style=for-the-badge" alt="CI status"></a>
+<a href="https://github.com/TheArqsz/ct-hulhu/releases/latest"><img src="https://img.shields.io/github/v/release/TheArqsz/ct-hulhu?style=for-the-badge" alt="Latest release"></a>
+<a href="LICENSE.md"><img src="https://img.shields.io/github/license/TheArqsz/ct-hulhu?style=for-the-badge" alt="License"></a>
+</p>
 </div>
 
 ## Why?
