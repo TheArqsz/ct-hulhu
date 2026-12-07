@@ -1,3 +1,12 @@
+## [1.1.5](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.4...v1.1.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ctlog:** apply -rl to every request ([b2c7b1d](https://github.com/TheArqsz/ct-hulhu/commit/b2c7b1d7d0a03d97e4b230d3f3132497f712d2fe))
+* **ctlog:** do not retry client errors ([f79aece](https://github.com/TheArqsz/ct-hulhu/commit/f79aece90122e600ae87d5abf4f379d4e05c4853))
+* **ctlog:** honour Retry-After on 429 and 503 ([0047421](https://github.com/TheArqsz/ct-hulhu/commit/004742128f064c48e32c77bd1c015d86a3ab31d2))
+
 ## [1.1.4](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.3...v1.1.4) (2026-12-07)
 
 
