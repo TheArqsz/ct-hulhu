@@ -497,3 +497,16 @@ func TestFetchRange_RetryAfterRespectsContext(t *testing.T) {
 		t.Errorf("requests from 10 = %d, want 1", n)
 	}
 }
+
+func TestFetchRange_ReturnsWithoutWaitingForTick(t *testing.T) {
+	pool := NewWorkerPool(&fakeSource{}, 10, 4)
+
+	results := make(chan EntryBatch, 10)
+	began := time.Now()
+	if err := pool.FetchRange(context.Background(), 0, 5, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	if elapsed := time.Since(began); elapsed > 250*time.Millisecond {
+		t.Errorf("FetchRange took %v, want under 250ms", elapsed)
+	}
+}

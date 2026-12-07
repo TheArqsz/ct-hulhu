@@ -20,10 +20,9 @@ type WorkerPool struct {
 	batchSize  int
 	maxWorkers int
 
-	activeWorkers atomic.Int32
-	errCount      atomic.Int32
-	successCount  atomic.Int32
-	debugLog      func(format string, args ...any)
+	errCount     atomic.Int32
+	successCount atomic.Int32
+	debugLog     func(format string, args ...any)
 
 	mu      sync.Mutex
 	dropped []Range
@@ -101,82 +100,59 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 		}
 	}()
 
-	var wg sync.WaitGroup
+	exited := make(chan struct{}, wp.maxWorkers)
+	live := 0
+	spawn := func() {
+		live++
+		go wp.worker(ctx, work, results, exited)
+	}
+	for range min(1, wp.maxWorkers) {
+		spawn()
+	}
 
-	initialWorkers := min(1, wp.maxWorkers)
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
 
-	workersDone := make(chan struct{})
-	go func() {
-		defer close(workersDone)
+	for live > 0 {
+		select {
+		case <-exited:
+			live--
+		case <-ticker.C:
+			successes := wp.successCount.Load()
+			failures := wp.errCount.Load()
 
-		for i := 0; i < initialWorkers; i++ {
-			wg.Add(1)
-			go wp.worker(ctx, work, results, &wg)
-			wp.activeWorkers.Add(1)
-		}
-
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				wg.Wait()
-				return
-			case <-ticker.C:
-				current := int(wp.activeWorkers.Load())
-				successes := wp.successCount.Load()
-				failures := wp.errCount.Load()
-
-				total := successes + failures
-				if current < wp.maxWorkers && total > 0 {
-					errorRate := float64(failures) / float64(total)
-					if errorRate < 0.1 {
-						wp.debug("ramping up: %d -> %d workers (error rate: %.1f%%)",
-							current, current+1, errorRate*100)
-						wg.Add(1)
-						go wp.worker(ctx, work, results, &wg)
-						wp.activeWorkers.Add(1)
-					}
-				}
-
-				if current == 0 {
-					wg.Wait()
-					return
+			total := successes + failures
+			if live < wp.maxWorkers && total > 0 {
+				errorRate := float64(failures) / float64(total)
+				if errorRate < 0.1 {
+					wp.debug("ramping up: %d -> %d workers (error rate: %.1f%%)",
+						live, live+1, errorRate*100)
+					spawn()
 				}
 			}
 		}
-	}()
-
-	select {
-	case <-ctx.Done():
-		<-workersDone
-		return ctx.Err()
-	case <-workersDone:
-		wg.Wait()
-		return nil
 	}
+	return ctx.Err()
 }
 
 func (wp *WorkerPool) worker(
 	ctx context.Context,
 	work <-chan workItem,
 	results chan<- EntryBatch,
-	wg *sync.WaitGroup,
+	exited chan<- struct{},
 ) {
-	defer func() {
-		wp.activeWorkers.Add(-1)
-		wg.Done()
-	}()
+	defer func() { exited <- struct{}{} }()
 
-	for item := range work {
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		default:
+		case item, ok := <-work:
+			if !ok {
+				return
+			}
+			wp.fetchWithRetry(ctx, item, results)
 		}
-
-		wp.fetchWithRetry(ctx, item, results)
 	}
 }
 
