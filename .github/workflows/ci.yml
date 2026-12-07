@@ -4,11 +4,22 @@ permissions:
   contents: read
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "**.go"
+      - "**.mod"
+      - "**.sum"
+      - "Makefile"
+      - ".github/workflows/ci.yml"
   pull_request:
     paths:
       - "**.go"
       - "**.mod"
+      - "**.sum"
       - "Makefile"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 jobs:
@@ -21,6 +32,10 @@ jobs:
           go-version-file: go.mod
       - name: Vet
         run: go vet ./...
+      - name: Tidy
+        run: go mod tidy -diff
+      - name: Vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   build:
     runs-on: ubuntu-latest
