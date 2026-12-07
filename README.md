@@ -89,7 +89,7 @@ ct-hulhu -m -d example.com -pi 5 -silent
 ct-hulhu -m -d example.com -silent | httpx -silent | nuclei -t cves/
 ```
 
-Monitor starts at the current tree position (no history replay) and polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed.
+Monitor starts at the current tree position (no history replay) and polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed. Entries it could not fetch are kept in memory and tried again on each later poll, so they are lost if monitor stops.
 
 ### Pipeline integration
 
@@ -199,11 +199,11 @@ Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs ret
 
 ### Adaptive concurrency
 
-The worker pool starts with 1 goroutine and ramps up every `500ms` if the error rate stays below `10%`. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff.
+The worker pool starts with 1 goroutine and ramps up every `500ms` if the error rate stays below `10%`. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff. A batch that still fails, or comes back empty, is requested up to three more times, except after a 4xx response other than 429. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap.
 
 ### Monitor mode
 
-Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches only the new entries (the delta between old and new tree size). Deduplication persists across the entire monitoring session.
+Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches the new entries (the delta between old and new tree size). Every poll also retries entries that failed earlier. Deduplication persists across the entire monitoring session.
 
 ## Output formats
 
