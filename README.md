@@ -157,7 +157,7 @@ STATE:
 
 CT logs publish their data through one of two read APIs. [RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962), the original from 2013, answers requests such as `get-entries` from a running server. [static-ct-api](https://c2sp.org/static-ct-api) publishes the same data as static files, which are cheaper to serve and easy to cache. Certificates are submitted the same way to both, but the read APIs are incompatible, so a client has to implement each one.
 
-New logs are moving to static-ct-api. Under Chrome's [log policy](https://googlechrome.github.io/CertificateTransparency/log_policy.html), a new log can apply as RFC 6962 only until January 1, 2027, and Let's Encrypt has [shut down its RFC 6962 logs](https://letsencrypt.org/2025/08/14/rfc-6962-logs-eol), saying the original design did not scale well enough. As of December 2026 Chrome has announced no end date for existing RFC 6962 logs, and some are still in use. `ct-hulhu` reads both.
+New logs are moving to static-ct-api. Under Chrome's [log policy](https://googlechrome.github.io/CertificateTransparency/log_policy.html), a new log can apply as RFC 6962 only until January 1, 2027, and Let's Encrypt has [shut down its RFC 6962 logs](https://letsencrypt.org/2025/08/14/rfc-6962-logs-eol), saying the original design did not scale well enough. `ct-hulhu` reads both.
 
 ### CT log protocol ([RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962))
 
