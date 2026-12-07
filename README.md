@@ -33,6 +33,17 @@ make build
 
 Zero external dependencies. The binary is a single static file.
 
+### Verify a release
+
+Download an archive, `checksums.txt` and `checksums.txt.sigstore.json` from the release page, then run:
+
+```bash
+cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity https://github.com/TheArqsz/ct-hulhu/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+```
+
+On macOS, use `shasum -a 256 --ignore-missing -c checksums.txt` instead. Releases from v1.1.1 on are signed; older releases have no signature file.
+
 ## Usage
 
 ### List available CT logs
