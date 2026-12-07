@@ -290,3 +290,28 @@ func nonEmptyLines(s string) []string {
 	}
 	return lines
 }
+
+func TestWriter_JSONMode_SameSerialDifferentIndex(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.json")
+	w, err := NewWriter(path, true, "domains")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r1 := testResult([]string{"example.com"})
+	r1.Index = 1
+	r2 := testResult([]string{"example.com"})
+	r2.Index = 2
+	r2.IsPrecert = true
+
+	w.WriteResult(r1)
+	w.WriteResult(r2)
+	w.Close()
+
+	data, _ := os.ReadFile(path)
+	lines := nonEmptyLines(string(data))
+	if len(lines) != 2 {
+		t.Errorf("expected 2 JSON lines for precert and final cert sharing a serial, got %d", len(lines))
+	}
+}

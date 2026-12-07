@@ -127,11 +127,7 @@ type JSONResult struct {
 }
 
 func (w *Writer) writeJSON(result *ctlog.CertResult) {
-	id := result.Serial
-	if id == "" {
-		id = fmt.Sprintf("idx:%d", result.Index)
-	}
-	key := fmt.Sprintf("j:%s:%s", id, result.LogURL)
+	key := fmt.Sprintf("j:%s:%d", result.LogURL, result.Index)
 	if _, exists := w.seen[key]; exists {
 		return
 	}
