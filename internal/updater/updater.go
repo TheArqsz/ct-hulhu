@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,6 +33,7 @@ const (
 
 var (
 	apiBase    = "https://api.github.com"
+	goInstall  = installWithGo
 	executable = func() (string, error) {
 		p, err := os.Executable()
 		if err != nil {
@@ -125,7 +127,8 @@ func Update(ctx context.Context, currentVersion string) error {
 
 	latest, err := GetLatestVersion(ctx)
 	if err != nil {
-		return goInstallFallback()
+		fmt.Fprintf(os.Stderr, "version check failed: %v\n", err)
+		return fallbackInstall(ctx, module+"@latest")
 	}
 
 	if !IsNewer(currentVersion, latest) {
@@ -135,12 +138,17 @@ func Update(ctx context.Context, currentVersion string) error {
 
 	fmt.Fprintf(os.Stderr, "updating v%s -> v%s\n", currentVersion, latest)
 
-	if err := downloadBinary(ctx, latest); err == nil {
+	err = downloadBinary(ctx, latest)
+	if err == nil {
 		fmt.Fprintf(os.Stderr, "updated to v%s\n", latest)
 		return nil
 	}
+	if errors.Is(err, errChecksumMismatch) {
+		return err
+	}
 
-	return goInstallFallback()
+	fmt.Fprintf(os.Stderr, "download failed: %v\n", err)
+	return fallbackInstall(ctx, module+"@v"+latest)
 }
 
 func downloadBinary(ctx context.Context, version string) error {
@@ -214,6 +222,10 @@ func downloadBinary(ctx context.Context, version string) error {
 	}
 	defer binResp.Body.Close()
 
+	if binResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("archive download returned HTTP %d", binResp.StatusCode)
+	}
+
 	execPath, err := executable()
 	if err != nil {
 		return err
@@ -228,7 +240,7 @@ func downloadBinary(ctx context.Context, version string) error {
 
 	gotHash := hex.EncodeToString(hasher.Sum(nil))
 	if gotHash != expectedHash {
-		return fmt.Errorf("checksum mismatch: expected %s, got %s", expectedHash, gotHash)
+		return fmt.Errorf("%w: expected %s, got %s", errChecksumMismatch, expectedHash, gotHash)
 	}
 
 	binaryName := "ct-hulhu"
@@ -330,22 +342,80 @@ func fetchExpectedChecksum(ctx context.Context, checksumURL, assetName string) (
 	return "", fmt.Errorf("no checksum found for %s", assetName)
 }
 
-func goInstallFallback() error {
-	goPath, err := exec.LookPath("go")
-	if err != nil {
-		return fmt.Errorf("go not found in PATH - install manually from GitHub releases")
+var errChecksumMismatch = errors.New("checksum mismatch")
+
+// fallbackInstall builds pkg with go install and succeeds only if the running
+// program is the file that was installed over.
+func fallbackInstall(ctx context.Context, pkg string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 
-	fmt.Fprintf(os.Stderr, "downloading latest via go install...\n")
+	running, err := executable()
+	if err != nil {
+		return err
+	}
 
-	cmd := exec.Command(goPath, "install", module+"@latest")
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
+	fmt.Fprintf(os.Stderr, "downloading via go install...\n")
+	installed, err := goInstall(ctx, pkg)
+	if err != nil {
+		return err
+	}
 
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("go install failed: %w", err)
+	runStat, err := os.Stat(running)
+	if err != nil {
+		return err
+	}
+	instStat, err := os.Stat(installed)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(runStat, instStat) {
+		return fmt.Errorf("go install wrote %s, but the program that was run (%s) was not updated", installed, running)
 	}
 
 	fmt.Fprintf(os.Stderr, "updated successfully\n")
 	return nil
+}
+
+func installWithGo(ctx context.Context, pkg string) (string, error) {
+	goPath, err := exec.LookPath("go")
+	if err != nil {
+		return "", fmt.Errorf("go not found in PATH - install manually from GitHub releases")
+	}
+
+	cmd := exec.CommandContext(ctx, goPath, "install", pkg)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("go install failed: %w", err)
+	}
+
+	gobin, err := goEnv(ctx, goPath, "GOBIN")
+	if err != nil {
+		return "", err
+	}
+	dir := gobin
+	if dir == "" {
+		gopath, err := goEnv(ctx, goPath, "GOPATH")
+		if err != nil {
+			return "", err
+		}
+		first, _, _ := strings.Cut(gopath, string(filepath.ListSeparator))
+		dir = filepath.Join(first, "bin")
+	}
+
+	name := "ct-hulhu"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, name), nil
+}
+
+func goEnv(ctx context.Context, goPath, key string) (string, error) {
+	out, err := exec.CommandContext(ctx, goPath, "env", key).Output()
+	if err != nil {
+		return "", fmt.Errorf("go env %s: %w", key, err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }

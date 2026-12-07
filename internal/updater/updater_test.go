@@ -9,12 +9,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -74,11 +76,124 @@ func serveRelease(t *testing.T, version string, assets ...fakeAsset) string {
 	if err := os.WriteFile(execPath, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	prevAPI, prevExec := apiBase, executable
+	prevAPI, prevExec, prevInstall := apiBase, executable, goInstall
 	apiBase = srv.URL
 	executable = func() (string, error) { return execPath, nil }
-	t.Cleanup(func() { apiBase, executable = prevAPI, prevExec })
+	goInstall = func(ctx context.Context, pkg string) (string, error) {
+		t.Errorf("unexpected go install %s", pkg)
+		return "", errors.New("unexpected go install")
+	}
+	t.Cleanup(func() { apiBase, executable, goInstall = prevAPI, prevExec, prevInstall })
 	return execPath
+}
+
+// stubInstall replaces goInstall for the rest of the test and records the package it was asked for.
+func stubInstall(t *testing.T, installed string) *[]string {
+	t.Helper()
+	var pkgs []string
+	prev := goInstall
+	goInstall = func(ctx context.Context, pkg string) (string, error) {
+		pkgs = append(pkgs, pkg)
+		return installed, nil
+	}
+	t.Cleanup(func() { goInstall = prev })
+	return &pkgs
+}
+
+func archiveName(version string) string {
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	return fmt.Sprintf("%s_%s_%s_%s%s", repo, version, runtime.GOOS, runtime.GOARCH, ext)
+}
+
+func TestUpdateChecksumMismatchDoesNotFallBack(t *testing.T) {
+	archive := fakeAsset{
+		name: archiveName("1.0.0"),
+		body: makeTarGz(t, map[string][]byte{"ct-hulhu": []byte("new")}),
+		sum:  strings.Repeat("0", 64),
+	}
+	serveRelease(t, "1.0.0", archive)
+	pkgs := stubInstall(t, "")
+
+	err := Update(context.Background(), "0.0.1")
+	if !errors.Is(err, errChecksumMismatch) {
+		t.Fatalf("Update error = %v, want errChecksumMismatch", err)
+	}
+	if len(*pkgs) != 0 {
+		t.Errorf("go install called for %v after checksum mismatch", *pkgs)
+	}
+}
+
+func TestUpdateFallbackOutcomes(t *testing.T) {
+	tests := []struct {
+		name        string
+		cancelled   bool
+		overRunning bool
+		wantErr     bool
+		wantInstall bool
+	}{
+		{name: "installed over running program", overRunning: true, wantInstall: true},
+		{name: "installed elsewhere is an error", wantErr: true, wantInstall: true},
+		{name: "cancelled context does not install", cancelled: true, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// A 404 archive whose checksum cannot match, so the download fails
+			// as an ordinary error and the fallback runs.
+			execPath := serveRelease(t, "1.0.0", fakeAsset{
+				name:   archiveName("1.0.0"),
+				sum:    strings.Repeat("0", 64),
+				status: http.StatusNotFound,
+			})
+			other := filepath.Join(t.TempDir(), "ct-hulhu")
+			if err := os.WriteFile(other, []byte("x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			installed := other
+			if tt.overRunning {
+				installed = execPath
+			}
+			pkgs := stubInstall(t, installed)
+
+			ctx := context.Background()
+			if tt.cancelled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			err := Update(ctx, "0.0.1")
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Update error = %v, wantErr %v", err, tt.wantErr)
+			}
+			var want []string
+			if tt.wantInstall {
+				want = []string{module + "@v1.0.0"}
+			}
+			if !slices.Equal(*pkgs, want) {
+				t.Errorf("go install called with %v, want %v", *pkgs, want)
+			}
+		})
+	}
+}
+
+func TestUpdateVersionCheckFailureFallsBackToLatest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	prevAPI, prevExec := apiBase, executable
+	apiBase = srv.URL
+	executable = func() (string, error) { return filepath.Join(t.TempDir(), "ct-hulhu"), nil }
+	t.Cleanup(func() { apiBase, executable = prevAPI, prevExec })
+	pkgs := stubInstall(t, "")
+
+	_ = Update(context.Background(), "0.0.1")
+	if want := []string{module + "@latest"}; !slices.Equal(*pkgs, want) {
+		t.Errorf("go install called with %v, want %v", *pkgs, want)
+	}
 }
 
 func TestParseVersion(t *testing.T) {
