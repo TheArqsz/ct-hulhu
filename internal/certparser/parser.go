@@ -40,7 +40,7 @@ func (p *Parser) ParseEntry(entry ctlog.RawEntry, index int64, logURL string) (*
 		return nil, nil
 	}
 
-	certInfo, err := p.parseMerkleTreeLeaf(leafBytes)
+	certInfo, err := p.parseMerkleTreeLeaf(leafBytes, entry.ExtraData)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func containsFoldASCII(data, pattern []byte) bool {
 }
 
 // Version (1) | MerkleLeafType (1) | Timestamp (8) | LogEntryType (2) | Entry data...
-func (p *Parser) parseMerkleTreeLeaf(data []byte) (*ctlog.CertInfo, error) {
+func (p *Parser) parseMerkleTreeLeaf(data []byte, extraData string) (*ctlog.CertInfo, error) {
 	if len(data) < 12 {
 		return nil, fmt.Errorf("leaf data too short: %d bytes", len(data))
 	}
@@ -154,7 +154,7 @@ func (p *Parser) parseMerkleTreeLeaf(data []byte) (*ctlog.CertInfo, error) {
 	case 0: // x509_entry
 		return p.parseX509Entry(data[12:], ts)
 	case 1: // precert_entry
-		return p.parsePrecertEntry(data[12:], ts)
+		return p.parsePrecertEntry(data[12:], extraData, ts)
 	default:
 		return nil, fmt.Errorf("unknown entry type: %d", entryType)
 	}
@@ -184,24 +184,33 @@ func (p *Parser) parseX509Entry(data []byte, timestamp time.Time) (*ctlog.CertIn
 	}, nil
 }
 
-func (p *Parser) parsePrecertEntry(data []byte, timestamp time.Time) (*ctlog.CertInfo, error) {
+func (p *Parser) parsePrecertEntry(data []byte, extraData string, timestamp time.Time) (*ctlog.CertInfo, error) {
 	if len(data) < 32+3 {
 		return nil, fmt.Errorf("precert entry data too short")
 	}
-
-	// skip issuer_key_hash (32 bytes)
-	data = data[32:]
-
-	tbsLen := int(data[0])<<16 | int(data[1])<<8 | int(data[2])
-	data = data[3:]
-
-	if len(data) < tbsLen {
+	tbsLen := int(data[32])<<16 | int(data[33])<<8 | int(data[34])
+	if len(data)-35 < tbsLen {
 		return nil, fmt.Errorf("TBS certificate data truncated")
 	}
 
-	cert, err := x509.ParseCertificate(data[:tbsLen])
+	extra, err := base64.StdEncoding.DecodeString(extraData)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("decoding extra_data: %w", err)
+	}
+	if len(extra) < 3 {
+		return nil, fmt.Errorf("precert extra_data too short: %d bytes", len(extra))
+	}
+
+	certLen := int(extra[0])<<16 | int(extra[1])<<8 | int(extra[2])
+	extra = extra[3:]
+
+	if len(extra) < certLen {
+		return nil, fmt.Errorf("precertificate truncated: need %d, have %d", certLen, len(extra))
+	}
+
+	cert, err := x509.ParseCertificate(extra[:certLen])
+	if err != nil {
+		return nil, fmt.Errorf("parsing precertificate: %w", err)
 	}
 
 	return &ctlog.CertInfo{

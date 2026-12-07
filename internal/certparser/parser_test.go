@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
 	"math/big"
@@ -131,45 +132,66 @@ func BenchmarkRawBytesMatchDomain(b *testing.B) {
 	}
 }
 
-func makeMerkleLeaf(t *testing.T, entryType uint16, certDER []byte) string {
+func makeX509Leaf(t *testing.T, certDER []byte) string {
 	t.Helper()
 	var buf []byte
-	buf = append(buf, 0)
-	buf = append(buf, 0)
-	ts := make([]byte, 8)
-	binary.BigEndian.PutUint64(ts, uint64(time.Now().UnixMilli()))
-	buf = append(buf, ts...)
-	et := make([]byte, 2)
-	binary.BigEndian.PutUint16(et, entryType)
-	buf = append(buf, et...)
-
-	if entryType == 0 {
-		certLen := len(certDER)
-		buf = append(buf, byte(certLen>>16), byte(certLen>>8), byte(certLen))
-		buf = append(buf, certDER...)
-	} else {
-		buf = append(buf, make([]byte, 32)...)
-		certLen := len(certDER)
-		buf = append(buf, byte(certLen>>16), byte(certLen>>8), byte(certLen))
-		buf = append(buf, certDER...)
-	}
+	buf = append(buf, 0, 0)
+	buf = binary.BigEndian.AppendUint64(buf, uint64(time.Now().UnixMilli()))
+	buf = binary.BigEndian.AppendUint16(buf, 0)
+	buf = appendUint24(buf, len(certDER))
+	buf = append(buf, certDER...)
 	return base64.StdEncoding.EncodeToString(buf)
 }
 
-func makeTestCert(t *testing.T, cn string, dnsNames []string, ips []net.IP, emails []string) []byte {
+func appendUint24(b []byte, n int) []byte {
+	return append(b, byte(n>>16), byte(n>>8), byte(n))
+}
+
+var precertTimestamp = time.UnixMilli(1700000000000).UTC()
+
+var poisonExtension = pkix.Extension{
+	Id:       asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 3},
+	Critical: true,
+	Value:    []byte{0x05, 0x00},
+}
+
+func makePrecertLeaf(t *testing.T, certDER []byte) (leaf, extra string) {
+	t.Helper()
+	cert, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf []byte
+	buf = append(buf, 0, 0)
+	buf = binary.BigEndian.AppendUint64(buf, uint64(precertTimestamp.UnixMilli()))
+	buf = binary.BigEndian.AppendUint16(buf, 1)
+	buf = append(buf, make([]byte, 32)...)
+	buf = appendUint24(buf, len(cert.RawTBSCertificate))
+	buf = append(buf, cert.RawTBSCertificate...)
+	buf = append(buf, 0, 0)
+
+	var ed []byte
+	ed = appendUint24(ed, len(certDER))
+	ed = append(ed, certDER...)
+	ed = appendUint24(ed, 0)
+	return base64.StdEncoding.EncodeToString(buf), base64.StdEncoding.EncodeToString(ed)
+}
+
+func makeTestCert(t *testing.T, cn string, dnsNames []string, ips []net.IP, emails []string, extra ...pkix.Extension) []byte {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber:   big.NewInt(12345),
-		Subject:        pkix.Name{CommonName: cn},
-		NotBefore:      time.Now().Add(-time.Hour),
-		NotAfter:       time.Now().Add(time.Hour),
-		DNSNames:       dnsNames,
-		IPAddresses:    ips,
-		EmailAddresses: emails,
+		SerialNumber:    big.NewInt(12345),
+		Subject:         pkix.Name{CommonName: cn},
+		NotBefore:       time.Now().Add(-time.Hour),
+		NotAfter:        time.Now().Add(time.Hour),
+		DNSNames:        dnsNames,
+		IPAddresses:     ips,
+		EmailAddresses:  emails,
+		ExtraExtensions: extra,
 		Issuer: pkix.Name{
 			CommonName:   "Test CA",
 			Organization: []string{"Test Org"},
@@ -184,7 +206,7 @@ func makeTestCert(t *testing.T, cn string, dnsNames []string, ips []net.IP, emai
 
 func TestParseMerkleTreeLeaf_TooShort(t *testing.T) {
 	p := New(nil)
-	_, err := p.parseMerkleTreeLeaf([]byte{0, 0, 0})
+	_, err := p.parseMerkleTreeLeaf([]byte{0, 0, 0}, "")
 	if err == nil {
 		t.Fatal("expected error for short data")
 	}
@@ -194,7 +216,7 @@ func TestParseMerkleTreeLeaf_UnknownEntryType(t *testing.T) {
 	p := New(nil)
 	data := make([]byte, 12)
 	binary.BigEndian.PutUint16(data[10:], 99)
-	_, err := p.parseMerkleTreeLeaf(data)
+	_, err := p.parseMerkleTreeLeaf(data, "")
 	if err == nil || !strings.Contains(err.Error(), "unknown entry type") {
 		t.Fatalf("expected unknown entry type error, got: %v", err)
 	}
@@ -227,20 +249,12 @@ func TestParseX509Entry_InvalidDER(t *testing.T) {
 	}
 }
 
-func TestParsePrecertEntry_TooShort(t *testing.T) {
-	p := New(nil)
-	_, err := p.parsePrecertEntry(make([]byte, 10), time.Now())
-	if err == nil {
-		t.Fatal("expected error for short precert entry")
-	}
-}
-
 func TestParseEntry_X509(t *testing.T) {
 	der := makeTestCert(t, "test.example.com",
 		[]string{"test.example.com", "www.example.com"},
 		[]net.IP{net.ParseIP("10.0.0.1")},
 		[]string{"admin@example.com"})
-	leaf := makeMerkleLeaf(t, 0, der)
+	leaf := makeX509Leaf(t, der)
 
 	p := New(nil)
 	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 42, "https://ct.example.com/")
@@ -271,11 +285,11 @@ func TestParseEntry_X509(t *testing.T) {
 }
 
 func TestParseEntry_Precert(t *testing.T) {
-	der := makeTestCert(t, "precert.example.com", []string{"precert.example.com"}, nil, nil)
-	leaf := makeMerkleLeaf(t, 1, der)
+	der := makeTestCert(t, "precert.example.com", []string{"precert.example.com"}, nil, nil, poisonExtension)
+	leaf, extra := makePrecertLeaf(t, der)
 
 	p := New(nil)
-	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 7, "https://log.example.com/")
+	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf, ExtraData: extra}, 7, "https://log.example.com/")
 	if err != nil {
 		t.Fatalf("ParseEntry error: %v", err)
 	}
@@ -284,6 +298,102 @@ func TestParseEntry_Precert(t *testing.T) {
 	}
 	if !result.IsPrecert {
 		t.Error("expected IsPrecert = true")
+	}
+	if result.CommonName != "precert.example.com" {
+		t.Errorf("CommonName = %q", result.CommonName)
+	}
+	if len(result.Domains) != 1 || result.Domains[0] != "precert.example.com" {
+		t.Errorf("Domains = %v", result.Domains)
+	}
+	if result.Serial == "" {
+		t.Error("expected non-empty serial")
+	}
+	if !result.Timestamp.Equal(precertTimestamp) {
+		t.Errorf("Timestamp = %v, want %v", result.Timestamp, precertTimestamp)
+	}
+}
+
+func TestParseEntry_PrecertDomainFilter(t *testing.T) {
+	match := makeTestCert(t, "app.example.com", []string{"app.example.com"}, nil, nil, poisonExtension)
+	matchLeaf, matchExtra := makePrecertLeaf(t, match)
+	noMatch := makeTestCert(t, "app.other.com", []string{"app.other.com"}, nil, nil, poisonExtension)
+	noMatchLeaf, noMatchExtra := makePrecertLeaf(t, noMatch)
+
+	p := New([]string{"example.com"})
+
+	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: matchLeaf, ExtraData: matchExtra}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result == nil || !result.IsPrecert {
+		t.Fatalf("expected precert result for matching domain, got %+v", result)
+	}
+
+	result, err = p.ParseEntry(ctlog.RawEntry{LeafInput: noMatchLeaf, ExtraData: noMatchExtra}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result != nil {
+		t.Error("expected nil result for non-matching precert domain")
+	}
+}
+
+func TestParseEntry_PrecertExtraDataNotDecodedForNonMatch(t *testing.T) {
+	der := makeTestCert(t, "app.other.com", []string{"app.other.com"}, nil, nil, poisonExtension)
+	leaf, _ := makePrecertLeaf(t, der)
+
+	p := New([]string{"example.com"})
+	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf, ExtraData: "!!!"}, 0, "")
+	if err != nil {
+		t.Fatalf("expected no error for filtered precert, got: %v", err)
+	}
+	if result != nil {
+		t.Error("expected nil result for filtered precert")
+	}
+}
+
+func TestParseEntry_PrecertTruncatedLeaf(t *testing.T) {
+	der := makeTestCert(t, "precert.example.com", []string{"precert.example.com"}, nil, nil, poisonExtension)
+	leaf, extra := makePrecertLeaf(t, der)
+	raw, err := base64.StdEncoding.DecodeString(leaf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := New(nil)
+	for name, n := range map[string]int{"header only": 12, "tbs truncated": 12 + 32 + 3 + 5} {
+		t.Run(name, func(t *testing.T) {
+			short := base64.StdEncoding.EncodeToString(raw[:n])
+			_, err := p.ParseEntry(ctlog.RawEntry{LeafInput: short, ExtraData: extra}, 0, "")
+			if err == nil {
+				t.Fatal("expected error for truncated precert leaf")
+			}
+		})
+	}
+}
+
+func TestParseEntry_PrecertInvalidExtraData(t *testing.T) {
+	der := makeTestCert(t, "precert.example.com", []string{"precert.example.com"}, nil, nil, poisonExtension)
+	leaf, _ := makePrecertLeaf(t, der)
+
+	tests := []struct {
+		name  string
+		extra string
+	}{
+		{"invalid base64", "!!!"},
+		{"too short for length prefix", base64.StdEncoding.EncodeToString([]byte{0, 0})},
+		{"truncated certificate", base64.StdEncoding.EncodeToString([]byte{0, 0, 10, 1, 2})},
+		{"invalid DER", base64.StdEncoding.EncodeToString([]byte{0, 0, 4, 0xff, 0xff, 0xff, 0xff})},
+	}
+
+	p := New(nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf, ExtraData: tt.extra}, 0, "")
+			if err == nil {
+				t.Fatalf("expected error, got result %+v", result)
+			}
+		})
 	}
 }
 
@@ -297,7 +407,7 @@ func TestParseEntry_InvalidBase64(t *testing.T) {
 
 func TestParseEntry_DomainFilter_Match(t *testing.T) {
 	der := makeTestCert(t, "app.example.com", []string{"app.example.com"}, nil, nil)
-	leaf := makeMerkleLeaf(t, 0, der)
+	leaf := makeX509Leaf(t, der)
 
 	p := New([]string{"example.com"})
 	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
@@ -311,7 +421,7 @@ func TestParseEntry_DomainFilter_Match(t *testing.T) {
 
 func TestParseEntry_DomainFilter_NoMatch(t *testing.T) {
 	der := makeTestCert(t, "app.other.com", []string{"app.other.com"}, nil, nil)
-	leaf := makeMerkleLeaf(t, 0, der)
+	leaf := makeX509Leaf(t, der)
 
 	p := New([]string{"example.com"})
 	result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
