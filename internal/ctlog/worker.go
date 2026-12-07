@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -252,13 +251,6 @@ func (wp *WorkerPool) fetchWithRetry(
 			}
 		}
 	}
-}
-
-// isPermanent reports whether err is a client error that a retry cannot fix.
-func isPermanent(err error) bool {
-	statusErr, ok := errors.AsType[*StatusError](err)
-	return ok && statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 &&
-		statusErr.StatusCode != http.StatusTooManyRequests
 }
 
 func (wp *WorkerPool) ErrorInfo() string {

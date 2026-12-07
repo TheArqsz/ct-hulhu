@@ -125,22 +125,26 @@ func TestDoRequestWithRetry_AllFail(t *testing.T) {
 	}
 }
 
-func TestDoRequestWithRetry_NotFoundNotRetried(t *testing.T) {
-	attempts := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts++
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
+func TestDoRequestWithRetry_ClientErrorNotRetried(t *testing.T) {
+	for _, code := range []int{http.StatusForbidden, http.StatusNotFound} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			attempts := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts++
+				w.WriteHeader(code)
+			}))
+			defer srv.Close()
 
-	client := NewClient(srv.URL, 5*time.Second, 3)
-	_, err := client.TreeSize(context.Background())
-	var statusErr *StatusError
-	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound {
-		t.Fatalf("error = %v, want *StatusError with 404", err)
-	}
-	if attempts != 1 {
-		t.Errorf("attempts = %d, want 1", attempts)
+			client := NewClient(srv.URL, 5*time.Second, 3)
+			_, err := client.TreeSize(context.Background())
+			var statusErr *StatusError
+			if !errors.As(err, &statusErr) || statusErr.StatusCode != code {
+				t.Fatalf("error = %v, want *StatusError with %d", err, code)
+			}
+			if attempts != 1 {
+				t.Errorf("attempts = %d, want 1", attempts)
+			}
+		})
 	}
 }
 

@@ -88,7 +88,7 @@ func (c *Client) doRequestWithRetry(ctx context.Context, url string) ([]byte, er
 		if err == nil {
 			return body, nil
 		}
-		if statusErr, ok := errors.AsType[*StatusError](err); ok && statusErr.StatusCode == http.StatusNotFound {
+		if isPermanent(err) {
 			return nil, err
 		}
 		lastErr = err
@@ -118,6 +118,13 @@ func waitForRetryBackoff(ctx context.Context, attempt int) error {
 type StatusError struct {
 	StatusCode int
 	URL        string
+}
+
+// isPermanent reports whether err is a client error that a retry cannot fix.
+func isPermanent(err error) bool {
+	statusErr, ok := errors.AsType[*StatusError](err)
+	return ok && statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 &&
+		statusErr.StatusCode != http.StatusTooManyRequests
 }
 
 func (e *StatusError) Error() string {
