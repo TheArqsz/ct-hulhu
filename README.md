@@ -36,7 +36,7 @@ cd ct-hulhu
 make build
 ```
 
-Zero external dependencies. The binary is a single static file.
+The binary is a single static file.
 
 ### Verify a release
 
@@ -127,7 +127,7 @@ State is saved to `~/.ct-hulhu/` per log URL. With `-resume`, the `-o` file is a
 
 ```
 TARGET:
-  -d,  -domain string[]        target domain(s) to filter (comma-separated, - reads stdin)
+  -d,  -domain string[]        target domain(s) or IP(s) to filter (comma-separated, - reads stdin)
   -df                          file containing target domains (one per line)
 
 LOG SELECTION:
@@ -197,9 +197,9 @@ Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs ret
 2. Generate batch ranges based on `-start`, `-n`, `-from-end`
 3. Adaptive worker pool fetches batches concurrently (starts with 1 worker and scales on the error rate)
 4. RFC 6962 entries are returned as base64 `leaf_input` and `extra_data`. Tiled entries are read from data tiles and converted to the same layout. Each entry is parsed as a MerkleTreeLeaf. X.509 certificates are read from `leaf_input`, precertificates from `extra_data`
-5. **Fast-path filtering**: if `-d` is set, raw DER bytes are scanned for the target domain string *before* full X.509 parsing. Domain names appear as ASCII in DER-encoded certs (per [RFC 5280 encoding rules](https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.6)), so this is a cheap pre-filter that avoids expensive ASN.1 parsing on non-matching entries.
+5. **Fast-path filtering**: if `-d` is set, raw DER bytes are scanned for the target domain string (for an IP address, also its binary form) *before* full X.509 parsing. Domain names appear as ASCII in DER-encoded certs (per [RFC 5280 encoding rules](https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.6)), so this is a cheap pre-filter that avoids expensive ASN.1 parsing on non-matching entries.
 6. Full [X.509](https://datatracker.ietf.org/doc/html/rfc5280) parse extracts Subject CN, DNS SANs, IP SANs, email SANs, issuer, serial, validity
-7. Domain matching supports exact, subdomain (`.example.com` matches `sub.example.com`) and wildcard certs (`*.example.com`)
+7. Domain matching supports exact, subdomain (`.example.com` matches `sub.example.com`) and wildcard certs (`*.example.com`). IP filters match IP SANs, and internationalised names are converted to punycode before matching
 8. Output is deduplicated (by value in plain text, by log entry in JSON) and streamed to stdout/file
 
 ### Adaptive concurrency
