@@ -12,6 +12,7 @@ on:
       - "**.mod"
       - "**.sum"
       - "Makefile"
+      - ".golangci.yml"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - "**.mod"
       - "**.sum"
       - "Makefile"
+      - ".golangci.yml"
       - ".github/workflows/ci.yml"
   workflow_dispatch:
 
@@ -32,6 +34,8 @@ jobs:
           go-version-file: go.mod
       - name: Vet
         run: go vet ./...
+      - name: Lint
+        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...
       - name: Tidy
         run: go mod tidy -diff
       - name: Vulnerabilities
