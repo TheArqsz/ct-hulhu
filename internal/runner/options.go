@@ -110,8 +110,8 @@ func ParseOptions() *Options {
 
 	flag.StringVar(&opts.Output, "o", "", "output file path")
 	flag.StringVar(&opts.Output, "output", "", "output file path")
-	flag.BoolVar(&opts.JSON, "json", false, "JSON line output")
-	flag.BoolVar(&opts.JSON, "j", false, "JSON line output")
+	flag.BoolVar(&opts.JSON, "json", false, "JSON line output (all fields, -f is ignored)")
+	flag.BoolVar(&opts.JSON, "j", false, "JSON line output (all fields, -f is ignored)")
 	flag.StringVar(&opts.Fields, "f", "domains", "output fields (domains/ips/emails/certs/all)")
 	flag.StringVar(&opts.Fields, "fields", "domains", "output fields (domains/ips/emails/certs/all)")
 	flag.BoolVar(&opts.Silent, "s", false, "silent mode - only output results")
@@ -249,7 +249,7 @@ func printFlags() {
 
 	fmt.Fprintf(w, "\nOUTPUT:\n")
 	fmt.Fprintf(w, "  -o, -output string          output file path\n")
-	fmt.Fprintf(w, "  -j, -json                   JSON line output\n")
+	fmt.Fprintf(w, "  -j, -json                   JSON line output (all fields, -f is ignored)\n")
 	fmt.Fprintf(w, "  -f, -fields string          output fields: domains/ips/emails/certs/all (default: domains)\n")
 	fmt.Fprintf(w, "  -s, -silent                 only output results (no banner, no progress)\n")
 	fmt.Fprintf(w, "  -v, -verbose                verbose/debug output\n")

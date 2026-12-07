@@ -152,7 +152,7 @@ MONITOR:
 
 OUTPUT:
   -o,  -output string         output file path
-  -j,  -json                  JSON line output
+  -j,  -json                  JSON line output (all fields, -f is ignored)
   -f,  -fields string         output fields: domains/ips/emails/certs/all (default: domains)
   -s,  -silent                only output results (no banner, no progress)
   -v,  -verbose               verbose/debug output
@@ -220,7 +220,7 @@ staging.example.com
 ```
 With `-d`, only matching names are printed. JSON output always lists every name.
 
-**JSON lines** (`-json`) - full certificate metadata per line:
+**JSON lines** (`-json`) - full certificate metadata per line, `-f` is ignored:
 ```json
 {"domains":["sub.example.com","*.example.com"],"cn":"sub.example.com","issuer":"Let's Encrypt","not_before":"2025-01-01T00:00:00Z","not_after":"2025-04-01T00:00:00Z","serial":"abc123","is_precert":true,"log_url":"https://ct.cloudflare.com/logs/nimbus2027/","index":12345}
 ```
