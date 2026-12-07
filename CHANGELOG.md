@@ -1,3 +1,10 @@
+## [1.1.4](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.3...v1.1.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* **runner:** stop scraping when output cannot be written ([fccae22](https://github.com/TheArqsz/ct-hulhu/commit/fccae224828750f7349e2736bd99c468832a0bcb))
+
 ## [1.1.3](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.2...v1.1.3) (2026-12-07)
 
 
