@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TheArqsz/ct-hulhu/internal/certparser"
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
@@ -68,5 +70,65 @@ func TestTiledTargetBatchSize(t *testing.T) {
 	}
 	if got := r.batchSize(logTarget{}); got != 32 {
 		t.Errorf("RFC 6962 batch size = %d, want 32", got)
+	}
+}
+
+func TestProbeLog(t *testing.T) {
+	tests := []struct {
+		name       string
+		checkpoint int
+		sth        int
+		wantTiled  bool
+		wantErr    bool
+	}{
+		{name: "static log", checkpoint: http.StatusOK, sth: http.StatusNotFound, wantTiled: true},
+		{name: "rfc 6962 log", checkpoint: http.StatusNotFound, sth: http.StatusOK},
+		{name: "neither", checkpoint: http.StatusNotFound, sth: http.StatusNotFound, wantErr: true},
+		{name: "server errors", checkpoint: http.StatusInternalServerError, sth: http.StatusBadGateway, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/checkpoint":
+					if tt.checkpoint != http.StatusOK {
+						w.WriteHeader(tt.checkpoint)
+						return
+					}
+					w.Write([]byte("log.example.com/2027h1\n7\nhash\n\n"))
+				case "/ct/v1/get-sth":
+					if tt.sth != http.StatusOK {
+						w.WriteHeader(tt.sth)
+						return
+					}
+					w.Write([]byte(`{"tree_size":7}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			r := New(&Options{Timeout: 5, Retries: 5})
+			start := time.Now()
+			target, err := r.probeLog(context.Background(), srv.URL+"/")
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Errorf("probe took %v, want no retry backoff", elapsed)
+			}
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("probeLog() = %+v, want error", target)
+				}
+				if !strings.Contains(err.Error(), "monitoring URL") {
+					t.Errorf("error = %v, want a hint to pass the monitoring URL", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("probeLog() error: %v", err)
+			}
+			if target.tiled != tt.wantTiled || target.url != srv.URL+"/" {
+				t.Errorf("target = %+v, want tiled=%v", target, tt.wantTiled)
+			}
+		})
 	}
 }

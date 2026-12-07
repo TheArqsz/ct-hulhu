@@ -553,6 +553,17 @@ func (r *Runner) collectDomains(stdin io.Reader) ([]string, error) {
 	return domains, nil
 }
 
+func (r *Runner) probeLog(ctx context.Context, url string) (logTarget, error) {
+	timeout := time.Duration(r.opts.Timeout) * time.Second
+	if _, err := ctlog.NewTiledSource(url, timeout, 0).TreeSize(ctx); err == nil {
+		return logTarget{url: url, tiled: true}, nil
+	}
+	if _, err := ctlog.NewClient(url, timeout, 0).TreeSize(ctx); err != nil {
+		return logTarget{}, fmt.Errorf("%s: no checkpoint or get-sth response (for a static-ct-api log, pass the monitoring URL shown by -ls): %w", url, err)
+	}
+	return logTarget{url: url}, nil
+}
+
 func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 	if len(r.opts.LogURL) > 0 {
 		targets := make([]logTarget, len(r.opts.LogURL))
@@ -566,7 +577,11 @@ func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 			default:
 				u = "https://" + u
 			}
-			targets[i] = logTarget{url: u}
+			target, err := r.probeLog(ctx, u)
+			if err != nil {
+				return nil, err
+			}
+			targets[i] = target
 		}
 		return targets, nil
 	}
