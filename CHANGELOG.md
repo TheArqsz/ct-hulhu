@@ -1,3 +1,11 @@
+## [1.1.3](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.2...v1.1.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **updater:** report failures and never fall back on checksum mismatch ([3acb5e5](https://github.com/TheArqsz/ct-hulhu/commit/3acb5e5f0ad08efd65f7836f62cd962c015eb13f))
+* **updater:** select release archive by exact name ([9b08bde](https://github.com/TheArqsz/ct-hulhu/commit/9b08bde0fb4491710f3a806b218172bc3e9c1ee7))
+
 ## [1.1.2](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.1...v1.1.2) (2026-12-07)
 
 
