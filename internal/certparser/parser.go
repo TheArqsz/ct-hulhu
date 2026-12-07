@@ -174,7 +174,7 @@ func (p *Parser) parseX509Entry(data []byte, timestamp time.Time) (*ctlog.CertIn
 
 	cert, err := x509.ParseCertificate(data[:certLen])
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("parsing x509 certificate: %w", err)
 	}
 
 	return &ctlog.CertInfo{

@@ -238,8 +238,9 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 	parseSem := r.newParseSem()
 
 	var lastSaveCount int64
+	var parseFailed int64
 	for batch := range results {
-		r.parseBatch(batch, parser, writer, logURL, parseSem, &processed)
+		parseFailed += r.parseBatch(batch, parser, writer, logURL, parseSem, &processed)
 		writer.Flush()
 
 		if r.opts.Resume {
@@ -274,6 +275,9 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 	if dropped := pool.DroppedEntries(); dropped > 0 {
 		log.Warning("dropped %d entries due to fetch errors (%.1f%% of requested range)",
 			dropped, float64(dropped)/float64(totalEntries)*100)
+	}
+	if parseFailed > 0 {
+		log.Warning("failed to parse %d entries from %s", parseFailed, logURL)
 	}
 	log.Debug("fetch stats: %s", pool.ErrorInfo())
 
@@ -420,10 +424,14 @@ func (r *Runner) fetchAndProcess(
 
 	parseSem := r.newParseSem()
 
+	var parseFailed int64
 	for batch := range results {
-		r.parseBatch(batch, parser, writer, logURL, parseSem, nil)
+		parseFailed += r.parseBatch(batch, parser, writer, logURL, parseSem, nil)
 	}
 
+	if parseFailed > 0 {
+		log.Warning("failed to parse %d entries from %s", parseFailed, logURL)
+	}
 	if err := <-fetchErr; err != nil {
 		log.Debug("fetch error for %s: %v", logURL, err)
 	}
@@ -437,8 +445,9 @@ func (r *Runner) newParseSem() chan struct{} {
 	return make(chan struct{}, n)
 }
 
-func (r *Runner) parseBatch(batch ctlog.EntryBatch, parser *certparser.Parser, writer *output.Writer, logURL string, parseSem chan struct{}, counter *atomic.Int64) {
+func (r *Runner) parseBatch(batch ctlog.EntryBatch, parser *certparser.Parser, writer *output.Writer, logURL string, parseSem chan struct{}, counter *atomic.Int64) int64 {
 	var wg sync.WaitGroup
+	var failed atomic.Int64
 	for i, entry := range batch.Entries {
 		wg.Add(1)
 		parseSem <- struct{}{}
@@ -450,6 +459,7 @@ func (r *Runner) parseBatch(batch ctlog.EntryBatch, parser *certparser.Parser, w
 			}
 			result, err := parser.ParseEntry(e, idx, logURL)
 			if err != nil {
+				failed.Add(1)
 				log.Debug("parse error at entry %d: %v", idx, err)
 				return
 			}
@@ -459,6 +469,7 @@ func (r *Runner) parseBatch(batch ctlog.EntryBatch, parser *certparser.Parser, w
 		}(entry, batch.StartIndex+int64(i))
 	}
 	wg.Wait()
+	return failed.Load()
 }
 
 func (r *Runner) collectDomains(stdin io.Reader) ([]string, error) {

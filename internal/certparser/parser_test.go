@@ -10,6 +10,7 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"math/big"
 	"net"
 	"strings"
@@ -240,12 +241,12 @@ func TestParseX509Entry_Truncated(t *testing.T) {
 
 func TestParseX509Entry_InvalidDER(t *testing.T) {
 	p := New(nil)
-	info, err := p.parseX509Entry([]byte{0, 0, 5, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, time.Now())
-	if err != nil {
-		t.Fatalf("expected nil error for unparseable cert, got: %v", err)
+	_, err := p.parseX509Entry([]byte{0, 0, 5, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, time.Now())
+	if err == nil {
+		t.Fatal("expected error for unparseable certificate")
 	}
-	if info != nil {
-		t.Error("expected nil for unparseable certificate")
+	if errors.Unwrap(err) == nil {
+		t.Errorf("expected wrapped x509 error, got: %v", err)
 	}
 }
 

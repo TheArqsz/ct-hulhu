@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TheArqsz/ct-hulhu/internal/certparser"
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
+	"github.com/TheArqsz/ct-hulhu/internal/output"
 )
 
 func TestCalculateRange(t *testing.T) {
@@ -384,5 +387,26 @@ func TestGetVersion_StripsVPrefix(t *testing.T) {
 	got = getVersion()
 	if got == "" {
 		t.Error("getVersion() should never return empty string")
+	}
+}
+
+func TestParseBatch_CountsParseFailures(t *testing.T) {
+	writer, err := output.NewWriter(filepath.Join(t.TempDir(), "out.txt"), false, "domains")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
+	batch := ctlog.EntryBatch{
+		StartIndex: 0,
+		Entries: []ctlog.RawEntry{
+			{LeafInput: "!!!"},
+			{LeafInput: base64.StdEncoding.EncodeToString(make([]byte, 12))},
+		},
+	}
+	r := &Runner{}
+	failed := r.parseBatch(batch, certparser.New([]string{"example.com"}), writer, "", make(chan struct{}, 2), nil)
+	if failed != 1 {
+		t.Errorf("parse failures = %d, want 1", failed)
 	}
 }
