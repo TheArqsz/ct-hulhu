@@ -5,16 +5,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
 
 func TestNewWorkerPool(t *testing.T) {
-	client := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(client, 256, 4, 0)
+	source := NewClient("https://example.com", 5*time.Second, 0)
+	pool := NewWorkerPool(source, 256, 4, 0)
 
-	if pool.client != client {
-		t.Error("client not set")
+	if pool.source != source {
+		t.Error("source not set")
 	}
 	if pool.batchSize != 256 {
 		t.Errorf("batchSize = %d, want 256", pool.batchSize)
@@ -40,6 +41,42 @@ func TestErrorInfo_NoRequests(t *testing.T) {
 	got := pool.ErrorInfo()
 	if got != "no requests made" {
 		t.Errorf("ErrorInfo() = %q, want 'no requests made'", got)
+	}
+}
+
+type fakeSource struct {
+	mu       sync.Mutex
+	requests [][2]int64
+}
+
+func (f *fakeSource) TreeSize(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (f *fakeSource) Entries(_ context.Context, start, end int64) ([]RawEntry, error) {
+	f.mu.Lock()
+	f.requests = append(f.requests, [2]int64{start, end})
+	f.mu.Unlock()
+
+	entries := make([]RawEntry, end-start+1)
+	return entries, nil
+}
+
+func TestFetchRange_FromSource(t *testing.T) {
+	source := &fakeSource{}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 5, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+
+	var total int
+	for b := range results {
+		total += len(b.Entries)
+	}
+	if total != 5 {
+		t.Errorf("delivered %d entries, want 5", total)
 	}
 }
 

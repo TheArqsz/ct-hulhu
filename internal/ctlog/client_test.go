@@ -28,7 +28,7 @@ func TestNewClient_Transport(t *testing.T) {
 	}
 }
 
-func TestGetSTH(t *testing.T) {
+func TestTreeSize(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/ct/v1/get-sth" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -38,29 +38,29 @@ func TestGetSTH(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 0)
-	sth, err := client.GetSTH(context.Background())
+	size, err := client.TreeSize(context.Background())
 	if err != nil {
-		t.Fatalf("GetSTH() error: %v", err)
+		t.Fatalf("TreeSize() error: %v", err)
 	}
-	if sth.TreeSize != 123456 {
-		t.Errorf("TreeSize = %d, want 123456", sth.TreeSize)
+	if size != 123456 {
+		t.Errorf("TreeSize = %d, want 123456", size)
 	}
 }
 
-func TestGetSTH_ServerError(t *testing.T) {
+func TestTreeSize_ServerError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 0)
-	_, err := client.GetSTH(context.Background())
+	_, err := client.TreeSize(context.Background())
 	if err == nil {
 		t.Fatal("expected error for HTTP 503")
 	}
 }
 
-func TestGetRawEntries(t *testing.T) {
+func TestEntries(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/ct/v1/get-entries" {
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -75,15 +75,15 @@ func TestGetRawEntries(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 0)
-	resp, err := client.GetRawEntries(context.Background(), 0, 1)
+	entries, err := client.Entries(context.Background(), 0, 1)
 	if err != nil {
-		t.Fatalf("GetRawEntries() error: %v", err)
+		t.Fatalf("Entries() error: %v", err)
 	}
-	if len(resp.Entries) != 1 {
-		t.Errorf("got %d entries, want 1", len(resp.Entries))
+	if len(entries) != 1 {
+		t.Errorf("got %d entries, want 1", len(entries))
 	}
-	if !bytes.Equal(resp.Entries[0].LeafInput, []byte("test")) {
-		t.Errorf("LeafInput = %q, want %q", resp.Entries[0].LeafInput, "test")
+	if !bytes.Equal(entries[0].LeafInput, []byte("test")) {
+		t.Errorf("LeafInput = %q, want %q", entries[0].LeafInput, "test")
 	}
 }
 
@@ -100,12 +100,12 @@ func TestDoRequestWithRetry(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 3)
-	sth, err := client.GetSTH(context.Background())
+	size, err := client.TreeSize(context.Background())
 	if err != nil {
 		t.Fatalf("expected success after retries, got: %v", err)
 	}
-	if sth.TreeSize != 100 {
-		t.Errorf("TreeSize = %d, want 100", sth.TreeSize)
+	if size != 100 {
+		t.Errorf("TreeSize = %d, want 100", size)
 	}
 	if attempts != 3 {
 		t.Errorf("attempts = %d, want 3", attempts)
@@ -119,7 +119,7 @@ func TestDoRequestWithRetry_AllFail(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 1)
-	_, err := client.GetSTH(context.Background())
+	_, err := client.TreeSize(context.Background())
 	if err == nil {
 		t.Fatal("expected error after all retries exhausted")
 	}
@@ -134,7 +134,7 @@ func TestDoRequestWithRetry_NotFoundNotRetried(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 3)
-	_, err := client.GetSTH(context.Background())
+	_, err := client.TreeSize(context.Background())
 	var statusErr *StatusError
 	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound {
 		t.Fatalf("error = %v, want *StatusError with 404", err)
@@ -154,7 +154,7 @@ func TestDoRequest_ContextCancellation(t *testing.T) {
 	defer cancel()
 
 	client := NewClient(srv.URL, 10*time.Second, 0)
-	_, err := client.GetSTH(ctx)
+	_, err := client.TreeSize(ctx)
 	if err == nil {
 		t.Fatal("expected error from cancelled context")
 	}

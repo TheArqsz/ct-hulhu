@@ -1,9 +1,15 @@
 package ctlog
 
 import (
+	"context"
 	"crypto/x509"
 	"time"
 )
+
+type Source interface {
+	TreeSize(ctx context.Context) (int64, error)
+	Entries(ctx context.Context, start, end int64) ([]RawEntry, error)
+}
 
 type STH struct {
 	TreeSize          int64  `json:"tree_size"`

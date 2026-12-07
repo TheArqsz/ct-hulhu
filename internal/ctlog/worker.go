@@ -14,7 +14,7 @@ type EntryBatch struct {
 }
 
 type WorkerPool struct {
-	client     *Client
+	source     Source
 	batchSize  int
 	maxWorkers int
 	rateLimit  int
@@ -26,9 +26,9 @@ type WorkerPool struct {
 	debugLog       func(format string, args ...any)
 }
 
-func NewWorkerPool(client *Client, batchSize, maxWorkers, rateLimit int) *WorkerPool {
+func NewWorkerPool(source Source, batchSize, maxWorkers, rateLimit int) *WorkerPool {
 	return &WorkerPool{
-		client:     client,
+		source:     source,
 		batchSize:  batchSize,
 		maxWorkers: maxWorkers,
 		rateLimit:  rateLimit,
@@ -184,7 +184,7 @@ func (wp *WorkerPool) fetchWithRetry(ctx context.Context, item workItem, results
 		default:
 		}
 
-		resp, err := wp.client.GetRawEntries(ctx, currentStart, item.end)
+		entries, err := wp.source.Entries(ctx, currentStart, item.end)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -198,18 +198,18 @@ func (wp *WorkerPool) fetchWithRetry(ctx context.Context, item workItem, results
 
 		wp.successCount.Add(1)
 
-		if len(resp.Entries) == 0 {
+		if len(entries) == 0 {
 			return
 		}
 
-		wp.debug("batch [%d-%d] fetched %d entries", currentStart, currentStart+int64(len(resp.Entries))-1, len(resp.Entries))
+		wp.debug("batch [%d-%d] fetched %d entries", currentStart, currentStart+int64(len(entries))-1, len(entries))
 		select {
-		case results <- EntryBatch{StartIndex: currentStart, Entries: resp.Entries}:
+		case results <- EntryBatch{StartIndex: currentStart, Entries: entries}:
 		case <-ctx.Done():
 			return
 		}
 
-		currentStart += int64(len(resp.Entries))
+		currentStart += int64(len(entries))
 	}
 }
 

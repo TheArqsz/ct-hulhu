@@ -159,16 +159,15 @@ func (r *Runner) scrape(ctx context.Context) error {
 
 func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparser.Parser, writer *output.Writer) error {
 	timeout := time.Duration(r.opts.Timeout) * time.Second
-	client := ctlog.NewClient(logURL, timeout, r.opts.Retries)
+	var source ctlog.Source = ctlog.NewClient(logURL, timeout, r.opts.Retries)
 
 	log.Info("connecting to %s", logURL)
 
-	sth, err := client.GetSTH(ctx)
+	treeSize, err := source.TreeSize(ctx)
 	if err != nil {
 		return fmt.Errorf("getting STH: %w", err)
 	}
 
-	treeSize := sth.TreeSize
 	log.Info("tree size: %d entries", treeSize)
 
 	start, end := r.calculateRange(treeSize)
@@ -197,7 +196,7 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 	log.Info("scraping entries %d to %d (%d entries) with %d workers",
 		start, end-1, totalEntries, r.opts.Workers)
 
-	pool := ctlog.NewWorkerPool(client, r.opts.BatchSize, r.opts.Workers, r.opts.RateLimit)
+	pool := ctlog.NewWorkerPool(source, r.opts.BatchSize, r.opts.Workers, r.opts.RateLimit)
 	pool.SetDebugLog(log.Debug)
 	results := make(chan ctlog.EntryBatch, r.opts.Workers*2)
 
@@ -343,24 +342,24 @@ func (r *Runner) monitor(ctx context.Context) error {
 	var treeMu sync.Mutex
 	lastTreeSize := make(map[string]int64)
 	timeout := time.Duration(r.opts.Timeout) * time.Second
-	clients := make(map[string]*ctlog.Client)
+	sources := make(map[string]ctlog.Source)
 
 	var initWg sync.WaitGroup
 	for _, logURL := range logURLs {
 		initWg.Add(1)
 		go func(logURL string) {
 			defer initWg.Done()
-			client := ctlog.NewClient(logURL, timeout, r.opts.Retries)
-			sth, err := client.GetSTH(ctx)
+			var source ctlog.Source = ctlog.NewClient(logURL, timeout, r.opts.Retries)
+			treeSize, err := source.TreeSize(ctx)
 			if err != nil {
 				log.Warning("skipping %s: %v", logURL, err)
 				return
 			}
 			treeMu.Lock()
-			clients[logURL] = client
-			lastTreeSize[logURL] = sth.TreeSize
+			sources[logURL] = source
+			lastTreeSize[logURL] = treeSize
 			treeMu.Unlock()
-			log.Debug("[%s] starting at tree size %d", truncate(logURL, 50), sth.TreeSize)
+			log.Debug("[%s] starting at tree size %d", truncate(logURL, 50), treeSize)
 		}(logURL)
 	}
 	initWg.Wait()
@@ -392,14 +391,13 @@ func (r *Runner) monitor(ctx context.Context) error {
 				defer func() { <-monitorSem }()
 				defer wg.Done()
 
-				client := clients[logURL]
-				sth, err := client.GetSTH(ctx)
+				source := sources[logURL]
+				newSize, err := source.TreeSize(ctx)
 				if err != nil {
 					log.Debug("poll error for %s: %v", logURL, err)
 					return
 				}
 
-				newSize := sth.TreeSize
 				if newSize <= prevSize {
 					return
 				}
@@ -408,7 +406,7 @@ func (r *Runner) monitor(ctx context.Context) error {
 				log.Info("[%s] %d new entries (tree %d -> %d)",
 					truncate(logURL, 40), delta, prevSize, newSize)
 
-				r.fetchAndProcess(ctx, client, logURL, prevSize, newSize, parser, writer)
+				r.fetchAndProcess(ctx, source, logURL, prevSize, newSize, parser, writer)
 				writer.Flush()
 				treeMu.Lock()
 				lastTreeSize[logURL] = newSize
@@ -435,13 +433,13 @@ func (r *Runner) monitor(ctx context.Context) error {
 
 func (r *Runner) fetchAndProcess(
 	ctx context.Context,
-	client *ctlog.Client,
+	source ctlog.Source,
 	logURL string,
 	start, end int64,
 	parser *certparser.Parser,
 	writer *output.Writer,
 ) {
-	pool := ctlog.NewWorkerPool(client, r.opts.BatchSize, r.opts.Workers, r.opts.RateLimit)
+	pool := ctlog.NewWorkerPool(source, r.opts.BatchSize, r.opts.Workers, r.opts.RateLimit)
 	pool.SetDebugLog(log.Debug)
 	results := make(chan ctlog.EntryBatch, r.opts.Workers*2)
 

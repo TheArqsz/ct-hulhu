@@ -38,22 +38,22 @@ func NewClient(baseURL string, timeout time.Duration, retries int) *Client {
 	}
 }
 
-func (c *Client) GetSTH(ctx context.Context) (*STH, error) {
+func (c *Client) TreeSize(ctx context.Context) (int64, error) {
 	url := c.baseURL + "ct/v1/get-sth"
 
 	body, err := c.doRequestWithRetry(ctx, url)
 	if err != nil {
-		return nil, fmt.Errorf("get-sth: %w", err)
+		return 0, fmt.Errorf("get-sth: %w", err)
 	}
 
 	var sth STH
 	if err := parseJSON(body, &sth, "STH"); err != nil {
-		return nil, err
+		return 0, err
 	}
-	return &sth, nil
+	return sth.TreeSize, nil
 }
 
-func (c *Client) GetRawEntries(ctx context.Context, start, end int64) (*GetEntriesResponse, error) {
+func (c *Client) Entries(ctx context.Context, start, end int64) ([]RawEntry, error) {
 	url := fmt.Sprintf("%sct/v1/get-entries?start=%d&end=%d", c.baseURL, start, end)
 
 	body, err := c.doRequestWithRetry(ctx, url)
@@ -65,7 +65,7 @@ func (c *Client) GetRawEntries(ctx context.Context, start, end int64) (*GetEntri
 	if err := parseJSON(body, &resp, fmt.Sprintf("entries [%d-%d]", start, end)); err != nil {
 		return nil, err
 	}
-	return &resp, nil
+	return resp.Entries, nil
 }
 
 func parseJSON(body []byte, target any, subject string) error {
