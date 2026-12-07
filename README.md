@@ -53,9 +53,11 @@ ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -d example.com -from-end
 ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -n 50000 -json
 ```
 
+For a tiled (static-ct-api) log, `-lu` takes the monitoring URL shown by `-ls`, not the submission URL. Each `-lu` URL is checked for both log types.
+
 ### Auto-discover logs
 
-When you don't specify `-lu`, `ct-hulhu` fetches [Google's CT log list](https://www.gstatic.com/ct/log_list/v3/log_list.json) and scrapes all usable RFC 6962 logs. Tiled (static-ct-api) logs are not supported yet.
+When you don't specify `-lu`, `ct-hulhu` fetches [Google's CT log list](https://www.gstatic.com/ct/log_list/v3/log_list.json) and scrapes all usable RFC 6962 and tiled (static-ct-api) logs.
 
 ```bash
 ct-hulhu -d example.com -from-end -n 1000
@@ -158,6 +160,15 @@ CT logs are append-only Merkle trees of TLS certificates. Browsers require publi
 - **`get-sth`** - Returns the [Signed Tree Head](https://datatracker.ietf.org/doc/html/rfc6962#section-4.3) (current tree size + root hash). This is how we know how many entries exist and detect new ones.
 - **`get-entries?start=N&end=M`** - Returns raw log entries ([MerkleTreeLeaf](https://datatracker.ietf.org/doc/html/rfc6962#section-3.4) structures and their certificate chains).
 
+### Tiled logs ([static-ct-api](https://c2sp.org/static-ct-api))
+
+Tiled logs serve the same data as static files, fetched with plain GET requests:
+
+- **`checkpoint`** - Text file with the origin, the tree size on line 2 and the root hash on line 3. Signatures are not checked.
+- **`tile/data/<N>`** - Entries `N*256` to `N*256+255`, concatenated. The last tile of a tree is partial when the size is not a multiple of 256. It is served as `tile/data/<N>.p/<W>`, where `W` is the number of entries in it. If a partial tile is not available, the full tile is fetched instead.
+
+Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs return, so the certificate parser is shared.
+
 ### Scraping pipeline
 
 1. Query `get-sth` to get the tree size
@@ -206,6 +217,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for build instructions, project structure
 ## References
 
 - [RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962) - Certificate Transparency v1 (protocol implemented by ct-hulhu)
+- [static-ct-api](https://c2sp.org/static-ct-api) - Static (tiled) Certificate Transparency read API
 - [RFC 5280](https://datatracker.ietf.org/doc/html/rfc5280) - X.509 PKI certificate format
 - [Chrome CT Policy](https://googlechrome.github.io/CertificateTransparency/ct_policy.html) - Browser-enforced logging requirements
 - [Google CT Log List](https://www.gstatic.com/ct/log_list/v3/log_list.json) - Public log discovery endpoint (v3 schema)
