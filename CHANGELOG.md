@@ -1,3 +1,24 @@
+## [1.1.0](https://github.com/TheArqsz/ct-hulhu/compare/v1.0.0...v1.1.0) (2026-12-07)
+
+
+### Features
+
+* **ctlog:** read static-ct-api logs ([a7652c1](https://github.com/TheArqsz/ct-hulhu/commit/a7652c126d83bddec992c726d6b1f8540e898dff))
+* **loglist:** include tiled logs ([51e7354](https://github.com/TheArqsz/ct-hulhu/commit/51e73540708268df382663fec53084f743cee05f))
+* **runner:** detect tiled logs given with -lu ([492d959](https://github.com/TheArqsz/ct-hulhu/commit/492d959ccce84146b2a95edde66a9b37c216fa6e))
+* **runner:** warn before scraping entire logs ([7b3f8a9](https://github.com/TheArqsz/ct-hulhu/commit/7b3f8a9ac1b5530ffeadc9c057d653996c797115))
+
+
+### Bug Fixes
+
+* **ctlog:** stop retrying not found responses ([cad19a0](https://github.com/TheArqsz/ct-hulhu/commit/cad19a0bd01e207277c0bdefdcdd8a8f49b94d26))
+* **runner:** show full log urls in list output ([479624f](https://github.com/TheArqsz/ct-hulhu/commit/479624f828b9cca19bd03b264472011cf80ef908))
+
+
+### Performance Improvements
+
+* **ctlog:** align fetch batches to batch size ([63a2385](https://github.com/TheArqsz/ct-hulhu/commit/63a23855a29a002ca356a7a4a411cbcc92bd90e2))
+
 ## [1.0.0](https://github.com/TheArqsz/ct-hulhu/compare/v0.1.5...v1.0.0) (2026-12-07)
 
 
