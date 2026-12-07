@@ -692,6 +692,14 @@ func (r *Runner) collectDomains(stdin io.Reader) ([]string, error) {
 		domains = append(domains, fileDomains...)
 	}
 
+	for i, d := range domains {
+		n, err := certparser.NormalizeDomain(d)
+		if err != nil {
+			return nil, err
+		}
+		domains[i] = n
+	}
+
 	return domains, nil
 }
 

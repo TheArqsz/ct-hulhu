@@ -17,6 +17,17 @@ type Parser struct {
 	domainFilterBytes [][]byte
 }
 
+func NormalizeDomain(s string) (string, error) {
+	d := strings.ToLower(strings.TrimSpace(s))
+	d = strings.TrimPrefix(d, "*.")
+	d = strings.TrimPrefix(d, ".")
+	d = strings.TrimSuffix(d, ".")
+	if d == "" {
+		return "", fmt.Errorf("invalid domain filter %q", s)
+	}
+	return d, nil
+}
+
 func New(domains []string) *Parser {
 	lower := make([]string, len(domains))
 	lowerBytes := make([][]byte, len(domains))

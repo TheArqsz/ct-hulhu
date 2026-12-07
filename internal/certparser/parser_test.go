@@ -529,3 +529,74 @@ func TestContainsFoldASCII_WorstCase(t *testing.T) {
 		t.Errorf("expected false, got %v", got)
 	}
 }
+
+func TestNormalizeDomain(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"example.com", "example.com"},
+		{"  Example.COM  ", "example.com"},
+		{"example.com.", "example.com"},
+		{".example.com", "example.com"},
+		{"*.example.com", "example.com"},
+		{"*.example.com.", "example.com"},
+		{"_dmarc.example.com", "_dmarc.example.com"},
+		{"xn--mnchen-3ya.de", "xn--mnchen-3ya.de"},
+	}
+	for _, tt := range tests {
+		got, err := NormalizeDomain(tt.in)
+		if err != nil {
+			t.Errorf("NormalizeDomain(%q) error: %v", tt.in, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("NormalizeDomain(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestNormalizeDomain_Rejected(t *testing.T) {
+	for _, in := range []string{"", "   ", ".", "..", "*."} {
+		if _, err := NormalizeDomain(in); err == nil {
+			t.Errorf("NormalizeDomain(%q) expected error", in)
+		}
+	}
+}
+
+func TestParseEntry_WildcardFilterMatchesApexAndSubdomain(t *testing.T) {
+	der := makeTestCert(t, "app.example.com", []string{"app.example.com", "example.com"}, nil, nil)
+	leaf := makeX509Leaf(t, der)
+
+	filter, err := NormalizeDomain("*.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := New([]string{filter}).ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result == nil {
+		t.Fatal("expected result for wildcard filter")
+	}
+	if len(result.MatchedDomains) != 2 {
+		t.Errorf("MatchedDomains = %v, want apex and subdomain", result.MatchedDomains)
+	}
+}
+
+func TestParseEntry_TrailingDotFilter(t *testing.T) {
+	der := makeTestCert(t, "app.example.com", []string{"app.example.com"}, nil, nil)
+	leaf := makeX509Leaf(t, der)
+
+	filter, err := NormalizeDomain("example.com.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := New([]string{filter}).ParseEntry(ctlog.RawEntry{LeafInput: leaf}, 0, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result == nil {
+		t.Fatal("expected result for trailing-dot filter")
+	}
+}

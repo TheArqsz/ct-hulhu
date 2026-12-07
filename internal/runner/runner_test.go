@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -687,5 +688,27 @@ func TestSaveProgress_FailureWarnsAndLeavesNoTempFile(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 1 {
 		t.Errorf("expected only the blocking directory in state dir, got %d entries", len(entries))
+	}
+}
+
+func TestCollectDomains_Normalizes(t *testing.T) {
+	configureLogger(true, false, true)
+	r := &Runner{opts: &Options{Domain: stringSlice{"Example.com.", "*.other.com", ".third.com"}}}
+	domains, err := r.collectDomains(strings.NewReader(""))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"example.com", "other.com", "third.com"}
+	if !slices.Equal(domains, want) {
+		t.Errorf("domains = %v, want %v", domains, want)
+	}
+}
+
+func TestCollectDomains_RejectsEmptyAfterNormalization(t *testing.T) {
+	configureLogger(true, false, true)
+	r := &Runner{opts: &Options{Domain: stringSlice{"example.com", "*."}}}
+	_, err := r.collectDomains(strings.NewReader(""))
+	if err == nil || !strings.Contains(err.Error(), `"*."`) {
+		t.Fatalf("expected error naming the input, got %v", err)
 	}
 }
