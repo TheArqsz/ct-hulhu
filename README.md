@@ -55,10 +55,10 @@ ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -n 50000 -json
 
 ### Auto-discover logs
 
-When you don't specify `-lu`, `ct-hulhu` fetches [Google's CT log list](https://www.gstatic.com/ct/log_list/v3/log_list.json) and scrapes all usable logs:
+When you don't specify `-lu`, `ct-hulhu` fetches [Google's CT log list](https://www.gstatic.com/ct/log_list/v3/log_list.json) and scrapes all usable RFC 6962 logs. Tiled (static-ct-api) logs are not supported yet.
 
 ```bash
-ct-hulhu -d example.com -n 1000
+ct-hulhu -d example.com -from-end -n 1000
 ```
 
 ### Monitor mode
@@ -84,13 +84,13 @@ ct-hulhu follows simple rule: data goes to stdout, everything else goes to stder
 
 ```bash
 # Subdomain enum -> HTTP probe -> vuln scan
-ct-hulhu -d example.com -n 100000 -silent | sort -u | httpx -silent | nuclei -t cves/
+ct-hulhu -d example.com -from-end -n 100000 -silent | sort -u | httpx -silent | nuclei -t cves/
 
 # Domains from stdin
 echo "example.com" | ct-hulhu -d - -silent
 
 # Domain list from file
-ct-hulhu -df targets.txt -n 50000 -silent -o domains.txt
+ct-hulhu -df targets.txt -from-end -n 50000 -silent -o domains.txt
 
 # JSON output with full cert metadata
 ct-hulhu -lu <log-url> -d example.com -json -n 10000
@@ -103,7 +103,7 @@ ct-hulhu -lu <log-url> -d example.com -resume
 # Ctrl+C anytime, run the same command again to continue
 ```
 
-State is saved to `~/.ct-hulhu/` per log URL. With `-resume`, `-o` output is appended to instead of overwritten.
+State is saved to `~/.ct-hulhu/` per log URL. With `-resume`, the `-o` file is appended to instead of overwritten.
 
 ## Flags
 
@@ -153,25 +153,25 @@ STATE:
 
 ### CT log protocol ([RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962))
 
-CT logs are append-only Merkle trees of TLS certificates. Every publicly trusted CA must submit certificates before issuance ([Chrome CT policy](https://googlechrome.github.io/CertificateTransparency/ct_policy.html)). The protocol exposes two endpoints we care about:
+CT logs are append-only Merkle trees of TLS certificates. Browsers require publicly trusted TLS certificates to be logged ([Chrome CT policy](https://googlechrome.github.io/CertificateTransparency/ct_policy.html)). The protocol exposes two endpoints we care about:
 
 - **`get-sth`** - Returns the [Signed Tree Head](https://datatracker.ietf.org/doc/html/rfc6962#section-4.3) (current tree size + root hash). This is how we know how many entries exist and detect new ones.
-- **`get-entries?start=N&end=M`** - Returns raw log entries ([MerkleTreeLeaf](https://datatracker.ietf.org/doc/html/rfc6962#section-3.4) structures; X.509 entries carry the DER-encoded certificate in `leaf_input`, precertificate entries in `extra_data`).
+- **`get-entries?start=N&end=M`** - Returns raw log entries ([MerkleTreeLeaf](https://datatracker.ietf.org/doc/html/rfc6962#section-3.4) structures and their certificate chains).
 
 ### Scraping pipeline
 
 1. Query `get-sth` to get the tree size
 2. Generate batch ranges based on `-start`, `-n`, `-from-end`
 3. Adaptive worker pool fetches batches concurrently (starts with 1 worker, ramps up based on error rate)
-4. Each entry's `leaf_input` is decoded from base64 and parsed as a MerkleTreeLeaf. X.509 entries yield the DER certificate from `leaf_input`, while precertificate entries take it from `extra_data` because the leaf only carries the TBSCertificate
+4. Each entry's `leaf_input` is decoded from base64 and parsed as a MerkleTreeLeaf. X.509 certificates are read from `leaf_input`, precertificates from `extra_data`
 5. **Fast-path filtering**: if `-d` is set, raw DER bytes are scanned for the target domain string *before* full X.509 parsing. Domain names appear as ASCII in DER-encoded certs (per [RFC 5280 encoding rules](https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.6)), so this is a cheap pre-filter that avoids expensive ASN.1 parsing on non-matching entries.
 6. Full [X.509](https://datatracker.ietf.org/doc/html/rfc5280) parse extracts Subject CN, DNS SANs, IP SANs, email SANs, issuer, serial, validity
 7. Domain matching supports exact, subdomain (`.example.com` matches `sub.example.com`) and wildcard certs (`*.example.com`)
-8. Output writer deduplicates results and streams to stdout/file
+8. Output is deduplicated (by value in plain text, by log entry in JSON) and streamed to stdout/file
 
 ### Adaptive concurrency
 
-The worker pool starts with 1 goroutine and ramps up every `500ms` if the error rate stays below `10%`. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. On errors, workers back off exponentially.
+The worker pool starts with 1 goroutine and ramps up every `500ms` if the error rate stays below `10%`. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff.
 
 ### Monitor mode
 
@@ -185,7 +185,7 @@ sub.example.com
 api.example.com
 staging.example.com
 ```
-With `-d`, plain text prints only the matching names; JSON keeps every name on the certificate.
+With `-d`, only matching names are printed. JSON output always lists every name.
 
 **JSON lines** (`-json`) - full certificate metadata per line:
 ```json
@@ -193,7 +193,7 @@ With `-d`, plain text prints only the matching names; JSON keeps every name on t
 ```
 
 **Other field modes** (`-f`):
-- `domains` - DNS names from CN + SANs (default)
+- `domains` - DNS SANs, plus the CN if it is a hostname (default)
 - `ips` - IP addresses from SANs
 - `emails` - email addresses from SANs
 - `certs` - one-line cert summaries
