@@ -91,6 +91,7 @@ func (r *Runner) listLogs(ctx context.Context) error {
 				"operator":    output.Sanitize(l.Operator),
 				"description": output.Sanitize(l.Log.Description),
 				"url":         l.Log.FullURL(),
+				"type":        l.Type(),
 				"state":       l.Log.CurrentState(),
 				"mmd":         l.Log.MMD,
 			})
@@ -101,11 +102,12 @@ func (r *Runner) listLogs(ctx context.Context) error {
 			fmt.Println(string(data))
 		}
 	} else {
-		fmt.Printf("%-12s %-50s %-45s %s\n", "STATE", "DESCRIPTION", "URL", "OPERATOR")
-		fmt.Println(strings.Repeat("-", 140))
+		fmt.Printf("%-12s %-8s %-50s %-45s %s\n", "STATE", "TYPE", "DESCRIPTION", "URL", "OPERATOR")
+		fmt.Println(strings.Repeat("-", 150))
 		for _, l := range logs {
-			fmt.Printf("%-12s %-50s %-45s %s\n",
+			fmt.Printf("%-12s %-8s %-50s %-45s %s\n",
 				l.Log.CurrentState(),
+				l.Type(),
 				truncate(output.Sanitize(l.Log.Description), 48),
 				truncate(l.Log.FullURL(), 43),
 				output.Sanitize(l.Operator),
@@ -123,11 +125,11 @@ func (r *Runner) scrape(ctx context.Context) error {
 		return err
 	}
 
-	logURLs, err := r.resolveLogURLs(ctx)
+	targets, err := r.resolveLogTargets(ctx)
 	if err != nil {
 		return err
 	}
-	if len(logURLs) == 0 {
+	if len(targets) == 0 {
 		return fmt.Errorf("no CT logs to scrape - use -lu <url> to specify a log or omit to auto-discover")
 	}
 
@@ -143,12 +145,12 @@ func (r *Runner) scrape(ctx context.Context) error {
 		log.Info("filtering for domains: %s", strings.Join(domains, ", "))
 	}
 
-	for _, logURL := range logURLs {
+	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := r.scrapeLog(ctx, logURL, parser, writer); err != nil {
-			log.Warning("error scraping %s: %v", logURL, err)
+		if err := r.scrapeLog(ctx, target, parser, writer); err != nil {
+			log.Warning("error scraping %s: %v", target.url, err)
 			continue
 		}
 	}
@@ -157,9 +159,29 @@ func (r *Runner) scrape(ctx context.Context) error {
 	return nil
 }
 
-func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparser.Parser, writer *output.Writer) error {
+type logTarget struct {
+	url   string
+	tiled bool
+}
+
+func (r *Runner) newSource(target logTarget) ctlog.Source {
 	timeout := time.Duration(r.opts.Timeout) * time.Second
-	var source ctlog.Source = ctlog.NewClient(logURL, timeout, r.opts.Retries)
+	if target.tiled {
+		return ctlog.NewTiledSource(target.url, timeout, r.opts.Retries)
+	}
+	return ctlog.NewClient(target.url, timeout, r.opts.Retries)
+}
+
+func (r *Runner) batchSize(target logTarget) int {
+	if target.tiled {
+		return ctlog.TileWidth
+	}
+	return r.opts.BatchSize
+}
+
+func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certparser.Parser, writer *output.Writer) error {
+	logURL := target.url
+	source := r.newSource(target)
 
 	log.Info("connecting to %s", logURL)
 
@@ -196,7 +218,7 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 	log.Info("scraping entries %d to %d (%d entries) with %d workers",
 		start, end-1, totalEntries, r.opts.Workers)
 
-	pool := ctlog.NewWorkerPool(source, r.opts.BatchSize, r.opts.Workers, r.opts.RateLimit)
+	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers, r.opts.RateLimit)
 	pool.SetDebugLog(log.Debug)
 	results := make(chan ctlog.EntryBatch, r.opts.Workers*2)
 
@@ -317,11 +339,11 @@ func (r *Runner) monitor(ctx context.Context) error {
 		return err
 	}
 
-	logURLs, err := r.resolveLogURLs(ctx)
+	targets, err := r.resolveLogTargets(ctx)
 	if err != nil {
 		return err
 	}
-	if len(logURLs) == 0 {
+	if len(targets) == 0 {
 		return fmt.Errorf("no CT logs to monitor - use -lu <url> to specify a log or omit to auto-discover")
 	}
 
@@ -341,26 +363,27 @@ func (r *Runner) monitor(ctx context.Context) error {
 
 	var treeMu sync.Mutex
 	lastTreeSize := make(map[string]int64)
-	timeout := time.Duration(r.opts.Timeout) * time.Second
 	sources := make(map[string]ctlog.Source)
+	monitored := make(map[string]logTarget)
 
 	var initWg sync.WaitGroup
-	for _, logURL := range logURLs {
+	for _, target := range targets {
 		initWg.Add(1)
-		go func(logURL string) {
+		go func(target logTarget) {
 			defer initWg.Done()
-			var source ctlog.Source = ctlog.NewClient(logURL, timeout, r.opts.Retries)
+			source := r.newSource(target)
 			treeSize, err := source.TreeSize(ctx)
 			if err != nil {
-				log.Warning("skipping %s: %v", logURL, err)
+				log.Warning("skipping %s: %v", target.url, err)
 				return
 			}
 			treeMu.Lock()
-			sources[logURL] = source
-			lastTreeSize[logURL] = treeSize
+			sources[target.url] = source
+			monitored[target.url] = target
+			lastTreeSize[target.url] = treeSize
 			treeMu.Unlock()
-			log.Debug("[%s] starting at tree size %d", truncate(logURL, 50), treeSize)
-		}(logURL)
+			log.Debug("[%s] starting at tree size %d", truncate(target.url, 50), treeSize)
+		}(target)
 	}
 	initWg.Wait()
 
@@ -406,7 +429,7 @@ func (r *Runner) monitor(ctx context.Context) error {
 				log.Info("[%s] %d new entries (tree %d -> %d)",
 					truncate(logURL, 40), delta, prevSize, newSize)
 
-				r.fetchAndProcess(ctx, source, logURL, prevSize, newSize, parser, writer)
+				r.fetchAndProcess(ctx, source, monitored[logURL], prevSize, newSize, parser, writer)
 				writer.Flush()
 				treeMu.Lock()
 				lastTreeSize[logURL] = newSize
@@ -434,12 +457,13 @@ func (r *Runner) monitor(ctx context.Context) error {
 func (r *Runner) fetchAndProcess(
 	ctx context.Context,
 	source ctlog.Source,
-	logURL string,
+	target logTarget,
 	start, end int64,
 	parser *certparser.Parser,
 	writer *output.Writer,
 ) {
-	pool := ctlog.NewWorkerPool(source, r.opts.BatchSize, r.opts.Workers, r.opts.RateLimit)
+	logURL := target.url
+	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers, r.opts.RateLimit)
 	pool.SetDebugLog(log.Debug)
 	results := make(chan ctlog.EntryBatch, r.opts.Workers*2)
 
@@ -529,9 +553,9 @@ func (r *Runner) collectDomains(stdin io.Reader) ([]string, error) {
 	return domains, nil
 }
 
-func (r *Runner) resolveLogURLs(ctx context.Context) ([]string, error) {
+func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 	if len(r.opts.LogURL) > 0 {
-		urls := make([]string, len(r.opts.LogURL))
+		targets := make([]logTarget, len(r.opts.LogURL))
 		for i, u := range r.opts.LogURL {
 			switch {
 			case strings.HasPrefix(u, "https://"):
@@ -542,9 +566,9 @@ func (r *Runner) resolveLogURLs(ctx context.Context) ([]string, error) {
 			default:
 				u = "https://" + u
 			}
-			urls[i] = u
+			targets[i] = logTarget{url: u}
 		}
-		return urls, nil
+		return targets, nil
 	}
 
 	log.Info("auto-discovering CT logs...")
@@ -564,12 +588,12 @@ func (r *Runner) resolveLogURLs(ctx context.Context) ([]string, error) {
 
 	log.Info("found %d %s CT logs", len(logs), r.opts.LogState)
 
-	urls := make([]string, len(logs))
+	targets := make([]logTarget, len(logs))
 	for i, l := range logs {
-		urls[i] = l.Log.FullURL()
+		targets[i] = logTarget{url: l.Log.FullURL(), tiled: l.Tiled}
 	}
 
-	return urls, nil
+	return targets, nil
 }
 
 func (r *Runner) calculateRange(treeSize int64) (start, end int64) {

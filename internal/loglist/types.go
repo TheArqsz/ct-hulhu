@@ -13,9 +13,21 @@ type LogList struct {
 }
 
 type Operator struct {
-	Name  string   `json:"name"`
-	Email []string `json:"email"`
-	Logs  []Log    `json:"logs"`
+	Name      string     `json:"name"`
+	Email     []string   `json:"email"`
+	Logs      []Log      `json:"logs"`
+	TiledLogs []TiledLog `json:"tiled_logs"`
+}
+
+type TiledLog struct {
+	Description      string            `json:"description"`
+	LogID            string            `json:"log_id"`
+	Key              string            `json:"key"`
+	SubmissionURL    string            `json:"submission_url"`
+	MonitoringURL    string            `json:"monitoring_url"`
+	MMD              int               `json:"mmd"`
+	State            LogState          `json:"state"`
+	TemporalInterval *TemporalInterval `json:"temporal_interval,omitempty"`
 }
 
 type Log struct {

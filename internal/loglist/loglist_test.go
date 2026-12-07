@@ -2,6 +2,7 @@ package loglist
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -181,5 +182,65 @@ func TestNewFetcher(t *testing.T) {
 	}
 	if f.client.Timeout != 10*time.Second {
 		t.Errorf("timeout = %v, want 10s", f.client.Timeout)
+	}
+}
+
+func TestFilterLogsIncludesTiled(t *testing.T) {
+	logList := &LogList{
+		Operators: []Operator{
+			{
+				Name: "Google",
+				Logs: []Log{
+					{Description: "Argon", State: LogState{Usable: &StateInfo{}}},
+				},
+				TiledLogs: []TiledLog{
+					{Description: "ParcelYard", MonitoringURL: "https://storage.googleapis.com/parcelyard/", State: LogState{Usable: &StateInfo{}}},
+					{Description: "Willow", MonitoringURL: "https://mon.example.com/2027h1", State: LogState{Usable: &StateInfo{}}},
+					{Description: "Old", MonitoringURL: "https://mon.example.com/old", State: LogState{Retired: &StateInfo{}}},
+				},
+			},
+		},
+	}
+
+	usable := FilterLogs(logList, "usable")
+	if len(usable) != 3 {
+		t.Fatalf("expected 3 usable logs, got %d", len(usable))
+	}
+	if usable[0].Tiled || usable[0].Type() != "rfc6962" {
+		t.Errorf("first log: Tiled=%v Type=%q, want RFC 6962", usable[0].Tiled, usable[0].Type())
+	}
+	if !usable[1].Tiled || usable[1].Type() != "static" {
+		t.Errorf("second log: Tiled=%v Type=%q, want static", usable[1].Tiled, usable[1].Type())
+	}
+	if got := usable[1].Log.FullURL(); got != "https://storage.googleapis.com/parcelyard/" {
+		t.Errorf("tiled FullURL = %q", got)
+	}
+	if got := usable[2].Log.FullURL(); got != "https://mon.example.com/2027h1/" {
+		t.Errorf("tiled FullURL without slash = %q, want trailing slash added", got)
+	}
+	if usable[2].Log.Description != "Willow" || usable[2].Operator != "Google" {
+		t.Errorf("tiled log fields = %+v", usable[2])
+	}
+}
+
+func TestFetchDecodesTiledLogs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"operators":[{"name":"Let's Encrypt","email":[],"logs":[],"tiled_logs":[{"description":"Willow 2027h1","log_id":"id","key":"k","submission_url":"https://log.example.com/2027h1/","monitoring_url":"https://mon.example.com/2027h1/","mmd":60,"state":{"usable":{"timestamp":"2026-08-31T13:50:00Z"}}}]}]}`)
+	}))
+	defer srv.Close()
+
+	logList, err := NewFetcher(5*time.Second).Fetch(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatalf("Fetch() error: %v", err)
+	}
+	tiled := logList.Operators[0].TiledLogs
+	if len(tiled) != 1 {
+		t.Fatalf("got %d tiled logs, want 1", len(tiled))
+	}
+	if tiled[0].MonitoringURL != "https://mon.example.com/2027h1/" || tiled[0].SubmissionURL != "https://log.example.com/2027h1/" {
+		t.Errorf("tiled URLs = %q, %q", tiled[0].MonitoringURL, tiled[0].SubmissionURL)
+	}
+	if tiled[0].State.Usable == nil {
+		t.Error("tiled state not decoded")
 	}
 }

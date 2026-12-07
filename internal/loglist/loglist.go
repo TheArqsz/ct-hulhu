@@ -69,6 +69,24 @@ func FilterLogs(logList *LogList, stateFilter string) []LogWithOperator {
 				})
 			}
 		}
+		for _, tiled := range op.TiledLogs {
+			log := Log{
+				Description:      tiled.Description,
+				LogID:            tiled.LogID,
+				Key:              tiled.Key,
+				URL:              tiled.MonitoringURL,
+				MMD:              tiled.MMD,
+				State:            tiled.State,
+				TemporalInterval: tiled.TemporalInterval,
+			}
+			if log.MatchesState(stateFilter) {
+				result = append(result, LogWithOperator{
+					Log:      log,
+					Operator: op.Name,
+					Tiled:    true,
+				})
+			}
+		}
 	}
 	return result
 }
@@ -76,4 +94,12 @@ func FilterLogs(logList *LogList, stateFilter string) []LogWithOperator {
 type LogWithOperator struct {
 	Log      Log
 	Operator string
+	Tiled    bool
+}
+
+func (l LogWithOperator) Type() string {
+	if l.Tiled {
+		return "static"
+	}
+	return "rfc6962"
 }

@@ -476,7 +476,7 @@ func scrapeFakeLog(t *testing.T, logURL, stateDir string) {
 	defer writer.Close()
 
 	r := New(opts)
-	if err := r.scrapeLog(context.Background(), logURL, certparser.New(nil), writer); err != nil {
+	if err := r.scrapeLog(context.Background(), logTarget{url: logURL}, certparser.New(nil), writer); err != nil {
 		t.Fatalf("scrapeLog() error: %v", err)
 	}
 }
