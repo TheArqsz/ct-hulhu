@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
 )
@@ -208,15 +210,12 @@ func sanitizeSlice(ss []string) []string {
 	return out
 }
 
+func isUnsafeRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+}
+
 func Sanitize(s string) string {
-	clean := true
-	for i := 0; i < len(s); i++ {
-		if s[i] < 0x20 || s[i] == 0x1b || s[i] == 0x7f {
-			clean = false
-			break
-		}
-	}
-	if clean {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, isUnsafeRune) {
 		return s
 	}
 
@@ -262,12 +261,13 @@ func Sanitize(s string) string {
 			}
 			continue
 		}
-		if s[i] < 0x20 || s[i] == 0x7f {
-			i++
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if (r == utf8.RuneError && size == 1) || isUnsafeRune(r) {
+			i += size
 			continue
 		}
-		b.WriteByte(s[i])
-		i++
+		b.WriteString(s[i : i+size])
+		i += size
 	}
 	return b.String()
 }

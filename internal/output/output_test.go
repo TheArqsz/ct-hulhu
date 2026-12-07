@@ -26,6 +26,18 @@ func TestSanitize(t *testing.T) {
 		{"strips ESC from SS3", "\x1bOPexample.com", "OPexample.com"},
 		{"empty string", "", ""},
 		{"unicode preserved", "münchen.de", "münchen.de"},
+		{"non-latin text preserved", "Zażółć 域名.中国", "Zażółć 域名.中国"},
+		{"replacement char preserved", "a\uFFFDb", "a\uFFFDb"},
+		{"strips C1 control in clean-looking string", "a\u0085b", "ab"},
+		{"strips C1 control after C0 control", "\x01a\u009bb", "ab"},
+		{"strips invalid UTF-8", "a\xffb", "ab"},
+		{"strips ALM bidi control", "a\u061cb", "ab"},
+		{"strips LRM bidi control", "a\u200eb", "ab"},
+		{"strips RLM bidi control", "a\u200fb", "ab"},
+		{"strips LRE bidi control", "a\u202ab", "ab"},
+		{"strips RLO bidi control", "a\u202eb", "ab"},
+		{"strips LRI bidi control", "a\u2066b", "ab"},
+		{"strips PDI bidi control", "a\u2069b", "ab"},
 	}
 
 	for _, tt := range tests {
