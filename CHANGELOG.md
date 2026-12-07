@@ -1,3 +1,11 @@
+## [1.1.6](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.5...v1.1.6) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ctlog:** return from FetchRange as soon as workers finish ([d5109da](https://github.com/TheArqsz/ct-hulhu/commit/d5109da7ecc5eb99bfc409eb658585901759a126))
+* **ctlog:** scale workers on the error rate of each window ([ef751aa](https://github.com/TheArqsz/ct-hulhu/commit/ef751aa3502ca20120de26f9e6883e0dd12819ee))
+
 ## [1.1.5](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.4...v1.1.5) (2026-12-07)
 
 
