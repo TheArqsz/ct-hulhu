@@ -181,7 +181,7 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 
 	if r.opts.Resume {
 		progress := r.loadProgress(logURL)
-		if progress != nil && progress.LastIndex > start {
+		if progress != nil && progress.LastIndex >= start {
 			start = progress.LastIndex + 1
 			if start >= end {
 				log.Info("resume: all entries already processed for this log")
@@ -236,18 +236,19 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 	}()
 
 	parseSem := r.newParseSem()
+	tracker := newIndexTracker(start)
 
 	var lastSaveCount int64
 	var parseFailed int64
 	for batch := range results {
 		parseFailed += r.parseBatch(batch, parser, writer, logURL, parseSem, &processed)
 		writer.Flush()
+		tracker.add(batch.StartIndex, int64(len(batch.Entries)))
 
 		if r.opts.Resume {
 			current := processed.Load()
 			if current-lastSaveCount >= 10000 {
-				lastIdx := batch.StartIndex + int64(len(batch.Entries)) - 1
-				r.saveProgress(logURL, treeSize, lastIdx, current)
+				r.saveTracked(logURL, treeSize, tracker)
 				lastSaveCount = current
 			}
 		}
@@ -258,20 +259,12 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 
 	writer.Flush()
 
-	if r.opts.Resume {
-		r.saveProgress(logURL, treeSize, end-1, processed.Load())
+	if r.opts.Resume && r.saveTracked(logURL, treeSize, tracker) {
 		log.Info("resume state saved to %s", r.stateFilePath(logURL))
 	}
 
-	if err := <-fetchErr; err != nil {
-		return err
-	}
+	err = <-fetchErr
 
-	elapsed := time.Since(startTime)
-	done := processed.Load()
-	rate := float64(done) / elapsed.Seconds()
-	log.Success("completed %s: %d entries in %v (%.0f entries/sec)",
-		logURL, done, elapsed.Round(time.Second), rate)
 	if dropped := pool.DroppedEntries(); dropped > 0 {
 		log.Warning("dropped %d entries due to fetch errors (%.1f%% of requested range)",
 			dropped, float64(dropped)/float64(totalEntries)*100)
@@ -281,7 +274,42 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 	}
 	log.Debug("fetch stats: %s", pool.ErrorInfo())
 
+	if err != nil {
+		return err
+	}
+
+	elapsed := time.Since(startTime)
+	done := processed.Load()
+	rate := float64(done) / elapsed.Seconds()
+	log.Success("completed %s: %d entries in %v (%.0f entries/sec)",
+		logURL, done, elapsed.Round(time.Second), rate)
+
 	return nil
+}
+
+type indexTracker struct {
+	first, next int64
+	pending     map[int64]int64
+}
+
+func newIndexTracker(start int64) *indexTracker {
+	return &indexTracker{first: start, next: start, pending: make(map[int64]int64)}
+}
+
+func (t *indexTracker) add(start, count int64) {
+	t.pending[start] = start + count
+	for end, ok := t.pending[t.next]; ok; end, ok = t.pending[t.next] {
+		delete(t.pending, t.next)
+		t.next = end
+	}
+}
+
+func (r *Runner) saveTracked(logURL string, treeSize int64, t *indexTracker) bool {
+	if t.next == t.first {
+		return false
+	}
+	r.saveProgress(logURL, treeSize, t.next-1, t.next-t.first)
+	return true
 }
 
 func (r *Runner) monitor(ctx context.Context) error {

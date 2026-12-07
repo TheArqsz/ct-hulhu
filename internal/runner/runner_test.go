@@ -1,13 +1,19 @@
 package runner
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/TheArqsz/ct-hulhu/internal/certparser"
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
@@ -409,4 +415,163 @@ func TestParseBatch_CountsParseFailures(t *testing.T) {
 	if failed != 1 {
 		t.Errorf("parse failures = %d, want 1", failed)
 	}
+}
+
+type fakeCTLog struct {
+	srv    *httptest.Server
+	mu     sync.Mutex
+	starts []int64
+}
+
+func newFakeCTLog(t *testing.T, treeSize int64, respond func(start, end int64) int) *fakeCTLog {
+	t.Helper()
+	f := &fakeCTLog{}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ct/v1/get-sth" {
+			fmt.Fprintf(w, `{"tree_size":%d}`, treeSize)
+			return
+		}
+		var start, end int64
+		fmt.Sscanf(r.URL.RawQuery, "start=%d&end=%d", &start, &end)
+		f.mu.Lock()
+		f.starts = append(f.starts, start)
+		f.mu.Unlock()
+		if status := respond(start, end); status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		entries := make([]string, 0, end-start+1)
+		for i := start; i <= end; i++ {
+			entries = append(entries, `{"leaf_input":"","extra_data":""}`)
+		}
+		fmt.Fprintf(w, `{"entries":[%s]}`, strings.Join(entries, ","))
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeCTLog) requestedStarts() []int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int64(nil), f.starts...)
+}
+
+func scrapeFakeLog(t *testing.T, logURL, stateDir string) {
+	t.Helper()
+	configureLogger(true, false, true)
+	outPath := filepath.Join(t.TempDir(), "out.txt")
+	opts := &Options{
+		Start:     -1,
+		Timeout:   5,
+		Retries:   0,
+		BatchSize: 10,
+		Workers:   4,
+		Resume:    true,
+		StateDir:  stateDir,
+		Output:    outPath,
+	}
+	writer, err := output.NewWriter(outPath, false, "domains")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
+	r := New(opts)
+	if err := r.scrapeLog(context.Background(), logURL, certparser.New(nil), writer); err != nil {
+		t.Fatalf("scrapeLog() error: %v", err)
+	}
+}
+
+func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {
+	const treeSize = 40
+
+	t.Run("all get-entries fail", func(t *testing.T) {
+		srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
+			return http.StatusInternalServerError
+		})
+		stateDir := t.TempDir()
+		scrapeFakeLog(t, srv.srv.URL, stateDir)
+
+		r := &Runner{opts: &Options{StateDir: stateDir}}
+		if p := r.loadProgress(srv.srv.URL); p != nil {
+			t.Errorf("state saved without any contiguous progress: %+v", *p)
+		}
+	})
+
+	t.Run("middle batch fails", func(t *testing.T) {
+		srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
+			if start == 10 {
+				return http.StatusInternalServerError
+			}
+			return http.StatusOK
+		})
+		stateDir := t.TempDir()
+		scrapeFakeLog(t, srv.srv.URL, stateDir)
+
+		r := &Runner{opts: &Options{StateDir: stateDir}}
+		p := r.loadProgress(srv.srv.URL)
+		if p == nil {
+			t.Fatal("expected saved progress")
+		}
+		if p.LastIndex != 9 {
+			t.Errorf("LastIndex = %d, want 9", p.LastIndex)
+		}
+		if p.EntriesDone != 10 {
+			t.Errorf("EntriesDone = %d, want 10", p.EntriesDone)
+		}
+	})
+
+	t.Run("batches served out of order", func(t *testing.T) {
+		seen30 := make(chan struct{})
+		var once sync.Once
+		srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
+			if start == 30 {
+				once.Do(func() { close(seen30) })
+				return http.StatusInternalServerError
+			}
+			if start == 10 {
+				select {
+				case <-seen30:
+				case <-time.After(3 * time.Second):
+				}
+			}
+			return http.StatusOK
+		})
+		stateDir := t.TempDir()
+		scrapeFakeLog(t, srv.srv.URL, stateDir)
+
+		r := &Runner{opts: &Options{StateDir: stateDir}}
+		p := r.loadProgress(srv.srv.URL)
+		if p == nil {
+			t.Fatal("expected saved progress")
+		}
+		if p.LastIndex != 29 {
+			t.Errorf("LastIndex = %d, want 29", p.LastIndex)
+		}
+		if p.EntriesDone != 30 {
+			t.Errorf("EntriesDone = %d, want 30", p.EntriesDone)
+		}
+	})
+
+	t.Run("saved last index equal to start resumes after it", func(t *testing.T) {
+		srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
+			return http.StatusOK
+		})
+		stateDir := t.TempDir()
+		seed := &Runner{opts: &Options{StateDir: stateDir}}
+		seed.saveProgress(srv.srv.URL, treeSize, 0, 1)
+
+		scrapeFakeLog(t, srv.srv.URL, stateDir)
+
+		for _, start := range srv.requestedStarts() {
+			if start == 0 {
+				t.Fatal("entry 0 was fetched again despite saved LastIndex 0")
+			}
+		}
+		r := &Runner{opts: &Options{StateDir: stateDir}}
+		p := r.loadProgress(srv.srv.URL)
+		if p == nil || p.LastIndex != treeSize-1 {
+			t.Errorf("progress after resume = %+v, want LastIndex %d", p, treeSize-1)
+		}
+	})
 }
