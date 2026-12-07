@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/signal"
@@ -117,7 +118,7 @@ func (r *Runner) listLogs(ctx context.Context) error {
 }
 
 func (r *Runner) scrape(ctx context.Context) error {
-	domains, err := r.collectDomains()
+	domains, err := r.collectDomains(os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -280,7 +281,7 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 }
 
 func (r *Runner) monitor(ctx context.Context) error {
-	domains, err := r.collectDomains()
+	domains, err := r.collectDomains(os.Stdin)
 	if err != nil {
 		return err
 	}
@@ -460,9 +461,22 @@ func (r *Runner) parseBatch(batch ctlog.EntryBatch, parser *certparser.Parser, w
 	wg.Wait()
 }
 
-func (r *Runner) collectDomains() ([]string, error) {
+func (r *Runner) collectDomains(stdin io.Reader) ([]string, error) {
 	var domains []string
-	domains = append(domains, r.opts.Domain...)
+	for _, d := range r.opts.Domain {
+		if d != "-" {
+			domains = append(domains, d)
+			continue
+		}
+		stdinDomains, err := readLines(stdin)
+		if err != nil {
+			return nil, fmt.Errorf("reading domains from stdin: %w", err)
+		}
+		if len(stdinDomains) == 0 {
+			return nil, fmt.Errorf("stdin contains no domains")
+		}
+		domains = append(domains, stdinDomains...)
+	}
 
 	if r.opts.DomainFile != "" {
 		fileDomains, err := readLinesFromFile(r.opts.DomainFile)
@@ -473,16 +487,6 @@ func (r *Runner) collectDomains() ([]string, error) {
 			return nil, fmt.Errorf("domain file %s contains no domains", r.opts.DomainFile)
 		}
 		domains = append(domains, fileDomains...)
-	}
-
-	if hasStdin() {
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line != "" {
-				domains = append(domains, line)
-			}
-		}
 	}
 
 	return domains, nil
@@ -611,8 +615,12 @@ func readLinesFromFile(path string) ([]string, error) {
 	}
 	defer f.Close()
 
+	return readLines(f)
+}
+
+func readLines(src io.Reader) ([]string, error) {
 	var lines []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(src)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line != "" && !strings.HasPrefix(line, "#") {
@@ -620,14 +628,6 @@ func readLinesFromFile(path string) ([]string, error) {
 		}
 	}
 	return lines, scanner.Err()
-}
-
-func hasStdin() bool {
-	stat, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return (stat.Mode() & os.ModeCharDevice) == 0
 }
 
 func truncate(s string, maxLen int) string {

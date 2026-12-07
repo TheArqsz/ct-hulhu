@@ -59,8 +59,8 @@ type Options struct {
 func ParseOptions() *Options {
 	opts := &Options{}
 
-	flag.Var(&opts.Domain, "d", "target domain(s) to filter (comma-separated, can be repeated)")
-	flag.Var(&opts.Domain, "domain", "target domain(s) to filter (comma-separated, can be repeated)")
+	flag.Var(&opts.Domain, "d", "target domain(s) to filter (comma-separated, can be repeated, - reads stdin)")
+	flag.Var(&opts.Domain, "domain", "target domain(s) to filter (comma-separated, can be repeated, - reads stdin)")
 	flag.StringVar(&opts.DomainFile, "df", "", "file containing target domains (one per line)")
 
 	flag.Var(&opts.LogURL, "lu", "CT log URL(s) to scrape (comma-separated, can be repeated)")
@@ -121,7 +121,7 @@ func ParseOptions() *Options {
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -lu <log-url> -d example.com           	# Scrape specific log\n")
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -lu <log-url> -from-end -n 5000 -json  	# Last 5k entries as JSON\n")
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -d example.com -silent | httpx          	# Pipeline to httpx\n")
-		fmt.Fprintf(os.Stderr, "  echo example.com | ct-hulhu -silent              	# Domain from stdin\n")
+		fmt.Fprintf(os.Stderr, "  echo example.com | ct-hulhu -d - -silent          	# Domain from stdin\n")
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -m -d example.com -lu <log-url>         	# Monitor log for new certs\n")
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -m -d example.com -pi 5 -silent         	# Monitor, poll every 5s\n")
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -lu <log-url> -d example.com -resume    	# Resume interrupted scrape\n")
@@ -201,7 +201,7 @@ func defaultStateDir() string {
 func printFlags() {
 	w := os.Stderr
 	fmt.Fprintf(w, "\nTARGET:\n")
-	fmt.Fprintf(w, "  -d, -domain string[]        target domain(s) to filter (comma-separated)\n")
+	fmt.Fprintf(w, "  -d, -domain string[]        target domain(s) to filter (comma-separated, - reads stdin)\n")
 	fmt.Fprintf(w, "  -df string                  file containing target domains (one per line)\n")
 
 	fmt.Fprintf(w, "\nLOG SELECTION:\n")

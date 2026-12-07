@@ -87,7 +87,7 @@ ct-hulhu follows simple rule: data goes to stdout, everything else goes to stder
 ct-hulhu -d example.com -n 100000 -silent | sort -u | httpx -silent | nuclei -t cves/
 
 # Domains from stdin
-echo "example.com" | ct-hulhu -silent
+echo "example.com" | ct-hulhu -d - -silent
 
 # Domain list from file
 ct-hulhu -df targets.txt -n 50000 -silent -o domains.txt
@@ -109,7 +109,7 @@ State is saved to `~/.ct-hulhu/` per log URL.
 
 ```
 TARGET:
-  -d,  -domain string[]        target domain(s) to filter (comma-separated)
+  -d,  -domain string[]        target domain(s) to filter (comma-separated, - reads stdin)
   -df                          file containing target domains (one per line)
 
 LOG SELECTION:

@@ -2,8 +2,10 @@ package runner
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
@@ -218,7 +220,7 @@ func TestSaveProgress_CreatesDir(t *testing.T) {
 func TestCollectDomains_FromOptions(t *testing.T) {
 	configureLogger(true, false, true)
 	r := &Runner{opts: &Options{Domain: stringSlice{"example.com", "other.com"}}}
-	domains, err := r.collectDomains()
+	domains, err := r.collectDomains(strings.NewReader(""))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -237,7 +239,7 @@ func TestCollectDomains_FromFile(t *testing.T) {
 		Domain:     stringSlice{"cli-domain.com"},
 		DomainFile: path,
 	}}
-	domains, err := r.collectDomains()
+	domains, err := r.collectDomains(strings.NewReader(""))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -249,7 +251,7 @@ func TestCollectDomains_FromFile(t *testing.T) {
 func TestCollectDomains_MissingFile(t *testing.T) {
 	configureLogger(true, false, true)
 	r := &Runner{opts: &Options{DomainFile: filepath.Join(t.TempDir(), "missing.txt")}}
-	if _, err := r.collectDomains(); err == nil {
+	if _, err := r.collectDomains(strings.NewReader("")); err == nil {
 		t.Fatal("expected error for unreadable domain file")
 	}
 }
@@ -260,10 +262,58 @@ func TestCollectDomains_EmptyFile(t *testing.T) {
 	os.WriteFile(path, []byte("# only comments\n\n"), 0o644)
 
 	r := &Runner{opts: &Options{DomainFile: path}}
-	if _, err := r.collectDomains(); err == nil {
+	if _, err := r.collectDomains(strings.NewReader("")); err == nil {
 		t.Fatal("expected error for domain file without domains")
 	}
 }
+
+func TestCollectDomains_Stdin(t *testing.T) {
+	configureLogger(true, false, true)
+	r := &Runner{opts: &Options{Domain: stringSlice{"-"}}}
+	domains, err := r.collectDomains(strings.NewReader("a.com\n\n# skip\n  b.com  \n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(domains) != 2 || domains[0] != "a.com" || domains[1] != "b.com" {
+		t.Errorf("unexpected domains: %v", domains)
+	}
+}
+
+func TestCollectDomains_StdinMixed(t *testing.T) {
+	configureLogger(true, false, true)
+	r := &Runner{opts: &Options{Domain: stringSlice{"cli.com", "-"}}}
+	domains, err := r.collectDomains(strings.NewReader("piped.com\n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(domains) != 2 || domains[0] != "cli.com" || domains[1] != "piped.com" {
+		t.Errorf("unexpected domains: %v", domains)
+	}
+}
+
+func TestCollectDomains_StdinEmpty(t *testing.T) {
+	configureLogger(true, false, true)
+	r := &Runner{opts: &Options{Domain: stringSlice{"cli.com", "-"}}}
+	if _, err := r.collectDomains(strings.NewReader("# none\n\n")); err == nil {
+		t.Fatal("expected error when stdin yields no domains")
+	}
+}
+
+func TestCollectDomains_StdinNotReadWithoutDash(t *testing.T) {
+	configureLogger(true, false, true)
+	r := &Runner{opts: &Options{Domain: stringSlice{"cli.com"}}}
+	domains, err := r.collectDomains(failingReader{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(domains) != 1 || domains[0] != "cli.com" {
+		t.Errorf("unexpected domains: %v", domains)
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("stdin must not be read") }
 
 func TestStringSlice_Set(t *testing.T) {
 	var s stringSlice
