@@ -1,3 +1,12 @@
+## [1.1.8](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.7...v1.1.8) (2026-12-07)
+
+
+### Bug Fixes
+
+* **output:** count written lines in Stats instead of dedup keys ([8b5fe89](https://github.com/TheArqsz/ct-hulhu/commit/8b5fe89d302f402c3c6c1023ad79e2a899e7c354))
+* **output:** strip C1, bidi controls and invalid UTF-8 in Sanitize ([25d87bc](https://github.com/TheArqsz/ct-hulhu/commit/25d87bcd6a8d84cbd9d5f5b81a0a16a7841b838c))
+* **runner:** handle SIGTERM and let a second signal force exit ([8e3b824](https://github.com/TheArqsz/ct-hulhu/commit/8e3b8243161216bdb9a04427e0299d733447cbee))
+
 ## [1.1.7](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.6...v1.1.7) (2026-12-07)
 
 
