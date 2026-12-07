@@ -1,3 +1,3 @@
 module github.com/TheArqsz/ct-hulhu
 
-go 1.24.7
+go 1.27.4

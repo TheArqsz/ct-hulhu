@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Go 1.24+
+- Go 1.27+
 - GNU Make (optional, for convenience targets)
 
 ## Build and test
