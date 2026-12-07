@@ -301,3 +301,49 @@ func TestDoRequestWithRetry_RetryAfterRespectsContext(t *testing.T) {
 		t.Errorf("attempts = %d, want 1", attempts)
 	}
 }
+
+func TestRateLimiterReserve(t *testing.T) {
+	l := rateLimiter{interval: time.Second}
+	now := time.Unix(1000, 0)
+
+	for i, want := range []time.Duration{0, time.Second, 2 * time.Second} {
+		if got := l.reserve(now); got != want {
+			t.Errorf("reserve #%d = %v, want %v", i, got, want)
+		}
+	}
+	if got := l.reserve(now.Add(time.Minute)); got != 0 {
+		t.Errorf("reserve after idle = %v, want 0", got)
+	}
+
+	var c Client
+	c.SetRateLimit(2_000_000_000)
+	if got := c.limiter.reserve(now); got != 0 {
+		t.Errorf("huge rate reserve = %v, want 0", got)
+	}
+	if got := c.limiter.reserve(now); got != 0 {
+		t.Errorf("huge rate second reserve = %v, want 0", got)
+	}
+}
+
+func TestSetRateLimit_WaitRespectsContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"tree_size":100}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, 5*time.Second, 0)
+	client.SetRateLimit(1)
+	if _, err := client.TreeSize(context.Background()); err != nil {
+		t.Fatalf("first TreeSize: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := client.TreeSize(ctx); err == nil {
+		t.Fatal("expected second TreeSize to stop with the context")
+	}
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Errorf("second TreeSize took %v, want it to stop at the context deadline", elapsed)
+	}
+}

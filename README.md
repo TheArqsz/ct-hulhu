@@ -134,7 +134,7 @@ SCRAPING:
   -w,  -workers int           concurrent fetch workers (default: 4)
   -pw, -parse-workers int     concurrent parse workers, 0 = auto (default: 0)
   -bs, -batch-size int        entries per request (default: 256)
-  -rl, -rate-limit int        max requests/sec, 0 = unlimited (default: 0)
+  -rl, -rate-limit int        max requests/sec per log, 0 = unlimited (default: 0)
   -to, -timeout int           HTTP timeout in seconds (default: 30)
        -retries int           retries per failed request (default: 3)
        -start int             start entry index (default: auto)

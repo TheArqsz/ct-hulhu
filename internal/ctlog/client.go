@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,6 +18,14 @@ type Client struct {
 	baseURL    string
 	httpClient *http.Client
 	retries    int
+	limiter    rateLimiter
+}
+
+// SetRateLimit caps requests per second to this log, 0 means unlimited.
+func (c *Client) SetRateLimit(perSecond int) {
+	if perSecond > 0 {
+		c.limiter.interval = time.Second / time.Duration(perSecond)
+	}
 }
 
 func NewClient(baseURL string, timeout time.Duration, retries int) *Client {
@@ -137,6 +146,30 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
+type rateLimiter struct {
+	mu       sync.Mutex
+	interval time.Duration
+	next     time.Time
+}
+
+func (l *rateLimiter) reserve(now time.Time) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.interval <= 0 {
+		return 0
+	}
+	slot := now
+	if l.next.After(now) {
+		slot = l.next
+	}
+	l.next = slot.Add(l.interval)
+	return slot.Sub(now)
+}
+
+func (l *rateLimiter) wait(ctx context.Context) error {
+	return sleep(ctx, l.reserve(time.Now()))
+}
+
 type StatusError struct {
 	StatusCode int
 	URL        string
@@ -161,6 +194,10 @@ const (
 )
 
 func (c *Client) doRequest(ctx context.Context, url string) ([]byte, error) {
+	if err := c.limiter.wait(ctx); err != nil {
+		return nil, err
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

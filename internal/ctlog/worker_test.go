@@ -14,7 +14,7 @@ import (
 
 func TestNewWorkerPool(t *testing.T) {
 	source := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(source, 256, 4, 0)
+	pool := NewWorkerPool(source, 256, 4)
 
 	if pool.source != source {
 		t.Error("source not set")
@@ -29,7 +29,7 @@ func TestNewWorkerPool(t *testing.T) {
 
 func TestDroppedEntries_Initial(t *testing.T) {
 	client := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(client, 256, 4, 0)
+	pool := NewWorkerPool(client, 256, 4)
 
 	if pool.DroppedEntries() != 0 {
 		t.Errorf("DroppedEntries() = %d, want 0", pool.DroppedEntries())
@@ -38,7 +38,7 @@ func TestDroppedEntries_Initial(t *testing.T) {
 
 func TestErrorInfo_NoRequests(t *testing.T) {
 	client := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(client, 256, 4, 0)
+	pool := NewWorkerPool(client, 256, 4)
 
 	got := pool.ErrorInfo()
 	if got != "no requests made" {
@@ -66,7 +66,7 @@ func (f *fakeSource) Entries(_ context.Context, start, end int64) ([]RawEntry, e
 
 func TestFetchRange_FromSource(t *testing.T) {
 	source := &fakeSource{}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 0, 5, results); err != nil {
@@ -84,7 +84,7 @@ func TestFetchRange_FromSource(t *testing.T) {
 
 func TestFetchRange_AlignedBatches(t *testing.T) {
 	source := &fakeSource{}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 5, 27, results); err != nil {
@@ -114,7 +114,7 @@ func TestFetchRange_AlignedBatches(t *testing.T) {
 
 func TestFetchRange_EmptyRange(t *testing.T) {
 	client := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(client, 256, 1, 0)
+	pool := NewWorkerPool(client, 256, 1)
 
 	results := make(chan EntryBatch, 1)
 	err := pool.FetchRange(context.Background(), 10, 10, results)
@@ -137,7 +137,7 @@ func TestFetchRange_Basic(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 0)
-	pool := NewWorkerPool(client, 10, 1, 0)
+	pool := NewWorkerPool(client, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	err := pool.FetchRange(context.Background(), 0, 5, results)
@@ -162,7 +162,7 @@ func TestFetchRange_ContextCancel(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 0)
-	pool := NewWorkerPool(client, 10, 1, 0)
+	pool := NewWorkerPool(client, 10, 1)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -184,7 +184,7 @@ func TestFetchRange_CancelInFlightNotDropped(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 10*time.Second, 0)
-	pool := NewWorkerPool(client, 10, 1, 0)
+	pool := NewWorkerPool(client, 10, 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
@@ -204,7 +204,7 @@ func TestFetchRange_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 0)
-	pool := NewWorkerPool(client, 10, 1, 0)
+	pool := NewWorkerPool(client, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	err := pool.FetchRange(context.Background(), 0, 5, results)
@@ -219,7 +219,7 @@ func TestFetchRange_ServerError(t *testing.T) {
 
 func TestSetDebugLog(t *testing.T) {
 	client := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(client, 256, 4, 0)
+	pool := NewWorkerPool(client, 256, 4)
 
 	var called bool
 	pool.SetDebugLog(func(format string, args ...any) {
@@ -233,13 +233,13 @@ func TestSetDebugLog(t *testing.T) {
 
 func TestDebug_NilHandler(t *testing.T) {
 	client := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(client, 256, 4, 0)
+	pool := NewWorkerPool(client, 256, 4)
 	pool.debug("test %d", 1)
 }
 
 func TestErrorInfo_WithStats(t *testing.T) {
 	client := NewClient("https://example.com", 5*time.Second, 0)
-	pool := NewWorkerPool(client, 256, 4, 0)
+	pool := NewWorkerPool(client, 256, 4)
 	pool.errCount.Add(2)
 	pool.successCount.Add(8)
 
@@ -257,7 +257,8 @@ func TestFetchRange_RateLimit(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL, 5*time.Second, 0)
-	pool := NewWorkerPool(client, 10, 1, 100)
+	client.SetRateLimit(100)
+	pool := NewWorkerPool(client, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	err := pool.FetchRange(context.Background(), 0, 5, results)
@@ -325,7 +326,7 @@ func TestFetchRange_RecoversFromTransientFailure(t *testing.T) {
 		}
 		return span(start, end), nil
 	}}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
@@ -351,7 +352,7 @@ func TestFetchRange_MidBatchFailureResumesFromRemainder(t *testing.T) {
 		}
 		return span(start, end), nil
 	}}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 0, 10, results); err != nil {
@@ -380,7 +381,7 @@ func TestFetchRange_EmptyResponseRetriedThenRecorded(t *testing.T) {
 		}
 		return span(start, end), nil
 	}}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
@@ -409,7 +410,7 @@ func TestFetchRange_PermanentClientErrorNotRetried(t *testing.T) {
 		}
 		return span(start, end), nil
 	}}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
@@ -432,7 +433,7 @@ func TestFetchRange_RateLimitedIsRetried(t *testing.T) {
 		}
 		return span(start, end), nil
 	}}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
@@ -458,7 +459,7 @@ func TestFetchRange_GiveUpAfterPartialDeliveryRecordsRemainder(t *testing.T) {
 		}
 		return span(start, end), nil
 	}}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	results := make(chan EntryBatch, 10)
 	if err := pool.FetchRange(context.Background(), 0, 10, results); err != nil {
@@ -484,7 +485,7 @@ func TestFetchRange_RetryAfterRespectsContext(t *testing.T) {
 		}
 		return span(start, end), nil
 	}}
-	pool := NewWorkerPool(source, 10, 1, 0)
+	pool := NewWorkerPool(source, 10, 1)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

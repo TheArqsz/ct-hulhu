@@ -198,10 +198,17 @@ type logTarget struct {
 
 func (r *Runner) newSource(target logTarget) ctlog.Source {
 	timeout := time.Duration(r.opts.Timeout) * time.Second
-	if target.tiled {
-		return ctlog.NewTiledSource(target.url, timeout, r.opts.Retries)
+	var src interface {
+		ctlog.Source
+		SetRateLimit(perSecond int)
 	}
-	return ctlog.NewClient(target.url, timeout, r.opts.Retries)
+	if target.tiled {
+		src = ctlog.NewTiledSource(target.url, timeout, r.opts.Retries)
+	} else {
+		src = ctlog.NewClient(target.url, timeout, r.opts.Retries)
+	}
+	src.SetRateLimit(r.opts.RateLimit)
+	return src
 }
 
 func (r *Runner) batchSize(target logTarget) int {
@@ -250,7 +257,7 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	log.Info("scraping entries %d to %d (%d entries) with %d workers",
 		start, end-1, totalEntries, r.opts.Workers)
 
-	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers, r.opts.RateLimit)
+	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers)
 	pool.SetDebugLog(log.Debug)
 	results := make(chan ctlog.EntryBatch, r.opts.Workers*2)
 
@@ -597,7 +604,7 @@ func (r *Runner) fetchAndProcess(
 	writer *output.Writer,
 ) []ctlog.Range {
 	logURL := target.url
-	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers, r.opts.RateLimit)
+	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers)
 	pool.SetDebugLog(log.Debug)
 	results := make(chan ctlog.EntryBatch, r.opts.Workers*2)
 

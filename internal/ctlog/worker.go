@@ -19,7 +19,6 @@ type WorkerPool struct {
 	source     Source
 	batchSize  int
 	maxWorkers int
-	rateLimit  int
 
 	activeWorkers atomic.Int32
 	errCount      atomic.Int32
@@ -35,12 +34,11 @@ type Range struct {
 	Start, End int64
 }
 
-func NewWorkerPool(source Source, batchSize, maxWorkers, rateLimit int) *WorkerPool {
+func NewWorkerPool(source Source, batchSize, maxWorkers int) *WorkerPool {
 	return &WorkerPool{
 		source:     source,
 		batchSize:  batchSize,
 		maxWorkers: maxWorkers,
-		rateLimit:  rateLimit,
 	}
 }
 
@@ -103,13 +101,6 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 		}
 	}()
 
-	var rateLimiter <-chan time.Time
-	if wp.rateLimit > 0 {
-		ticker := time.NewTicker(time.Second / time.Duration(wp.rateLimit))
-		defer ticker.Stop()
-		rateLimiter = ticker.C
-	}
-
 	var wg sync.WaitGroup
 
 	initialWorkers := min(1, wp.maxWorkers)
@@ -120,7 +111,7 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 
 		for i := 0; i < initialWorkers; i++ {
 			wg.Add(1)
-			go wp.worker(ctx, work, results, rateLimiter, &wg)
+			go wp.worker(ctx, work, results, &wg)
 			wp.activeWorkers.Add(1)
 		}
 
@@ -144,7 +135,7 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 						wp.debug("ramping up: %d -> %d workers (error rate: %.1f%%)",
 							current, current+1, errorRate*100)
 						wg.Add(1)
-						go wp.worker(ctx, work, results, rateLimiter, &wg)
+						go wp.worker(ctx, work, results, &wg)
 						wp.activeWorkers.Add(1)
 					}
 				}
@@ -171,7 +162,6 @@ func (wp *WorkerPool) worker(
 	ctx context.Context,
 	work <-chan workItem,
 	results chan<- EntryBatch,
-	rateLimiter <-chan time.Time,
 	wg *sync.WaitGroup,
 ) {
 	defer func() {
@@ -186,15 +176,7 @@ func (wp *WorkerPool) worker(
 		default:
 		}
 
-		if rateLimiter != nil {
-			select {
-			case <-rateLimiter:
-			case <-ctx.Done():
-				return
-			}
-		}
-
-		wp.fetchWithRetry(ctx, item, results, rateLimiter)
+		wp.fetchWithRetry(ctx, item, results)
 	}
 }
 
@@ -202,7 +184,6 @@ func (wp *WorkerPool) fetchWithRetry(
 	ctx context.Context,
 	item workItem,
 	results chan<- EntryBatch,
-	rateLimiter <-chan time.Time,
 ) {
 	currentStart := item.start
 	failures := 0
