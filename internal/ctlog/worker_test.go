@@ -364,7 +364,7 @@ func TestFetchRange_MidBatchFailureResumesFromRemainder(t *testing.T) {
 	if !slices.Equal(source.requests, want) {
 		t.Errorf("requests = %v, want %v", source.requests, want)
 	}
-	for idx := int64(0); idx < 10; idx++ {
+	for idx := range int64(10) {
 		if seen[idx] != 1 {
 			t.Errorf("index %d delivered %d times, want 1", idx, seen[idx])
 		}

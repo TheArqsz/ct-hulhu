@@ -300,7 +300,7 @@ func TestWriter_FlushOnClose(t *testing.T) {
 
 func TestWriter_CheckDedupLimit_WarnsAtMaxOnce(t *testing.T) {
 	w := &Writer{seen: make(map[string]struct{}, maxDedup)}
-	for i := 0; i < maxDedup; i++ {
+	for i := range maxDedup {
 		w.seen[strconv.Itoa(i)] = struct{}{}
 	}
 
@@ -344,7 +344,7 @@ func captureStderr(t *testing.T, fn func()) string {
 
 func nonEmptyLines(s string) []string {
 	var lines []string
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if line != "" {
 			lines = append(lines, line)
 		}

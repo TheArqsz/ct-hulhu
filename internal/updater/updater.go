@@ -101,7 +101,7 @@ func IsNewer(current, remote string) bool {
 	cur := parseVersion(current)
 	rem := parseVersion(remote)
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		switch {
 		case rem[i] > cur[i]:
 			return true

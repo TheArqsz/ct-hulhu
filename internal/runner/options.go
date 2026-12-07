@@ -14,7 +14,7 @@ type stringSlice []string
 func (s *stringSlice) String() string { return strings.Join(*s, ",") }
 func (s *stringSlice) Set(val string) error {
 	var added bool
-	for _, v := range strings.Split(val, ",") {
+	for v := range strings.SplitSeq(val, ",") {
 		v = strings.TrimSpace(v)
 		if v != "" {
 			*s = append(*s, v)

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,7 +111,7 @@ func containsFoldASCII(data, pattern []byte) bool {
 	for i := 0; i <= limit; i++ {
 		if hashData == hashPat {
 			match := true
-			for j := 0; j < n; j++ {
+			for j := range n {
 				db := data[i+j]
 				if db >= 'A' && db <= 'Z' {
 					db += 0x20
@@ -301,10 +302,8 @@ func (p *Parser) resultMatchesDomain(result *ctlog.CertResult) bool {
 		}
 	}
 	for _, ip := range result.IPs {
-		for _, filter := range p.domainFilter {
-			if ip == filter {
-				return true
-			}
+		if slices.Contains(p.domainFilter, ip) {
+			return true
 		}
 	}
 	return false
