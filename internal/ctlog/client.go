@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -80,8 +81,10 @@ func (c *Client) doRequestWithRetry(ctx context.Context, url string) ([]byte, er
 	var lastErr error
 
 	for attempt := 0; attempt <= c.retries; attempt++ {
-		if err := waitForRetryBackoff(ctx, attempt); err != nil {
-			return nil, err
+		if attempt > 0 {
+			if err := sleep(ctx, retryDelay(attempt, lastErr)); err != nil {
+				return nil, err
+			}
 		}
 
 		body, err := c.doRequest(ctx, url)
@@ -97,20 +100,39 @@ func (c *Client) doRequestWithRetry(ctx context.Context, url string) ([]byte, er
 	return nil, fmt.Errorf("all %d retries exhausted: %w", c.retries, lastErr)
 }
 
-func waitForRetryBackoff(ctx context.Context, attempt int) error {
-	if attempt <= 0 {
+func retryDelay(attempt int, err error) time.Duration {
+	backoff := min(time.Duration(1<<uint(attempt-1))*time.Second, 30*time.Second)
+	return max(backoff, retryAfter(err))
+}
+
+func retryAfter(err error) time.Duration {
+	statusErr, ok := errors.AsType[*StatusError](err)
+	if !ok {
+		return 0
+	}
+	return statusErr.RetryAfter
+}
+
+func parseRetryAfter(value string, now time.Time) time.Duration {
+	if secs, err := strconv.Atoi(value); err == nil {
+		return max(min(time.Duration(secs), maxRetryAfter/time.Second)*time.Second, 0)
+	}
+	if t, err := http.ParseTime(value); err == nil {
+		return min(max(t.Sub(now), 0), maxRetryAfter)
+	}
+	return 0
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
 		return nil
 	}
-
-	backoff := time.Duration(1<<uint(attempt-1)) * time.Second
-	if backoff > 30*time.Second {
-		backoff = 30 * time.Second
-	}
-
+	timer := time.NewTimer(d)
+	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(backoff):
+	case <-timer.C:
 		return nil
 	}
 }
@@ -118,6 +140,7 @@ func waitForRetryBackoff(ctx context.Context, attempt int) error {
 type StatusError struct {
 	StatusCode int
 	URL        string
+	RetryAfter time.Duration
 }
 
 // isPermanent reports whether err is a client error that a retry cannot fix.
@@ -132,6 +155,7 @@ func (e *StatusError) Error() string {
 }
 
 const (
+	maxRetryAfter   = 60 * time.Second
 	maxResponseSize = 64 << 20
 	userAgent       = "ct-hulhu (+https://github.com/TheArqsz/ct-hulhu)"
 )
@@ -150,7 +174,11 @@ func (c *Client) doRequest(ctx context.Context, url string) ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, &StatusError{StatusCode: resp.StatusCode, URL: url}
+		statusErr := &StatusError{StatusCode: resp.StatusCode, URL: url}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			statusErr.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		}
+		return nil, statusErr
 	}
 
 	return io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))

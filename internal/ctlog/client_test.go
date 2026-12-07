@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -193,5 +194,110 @@ func TestDoRequest_ResponseSizeLimit(t *testing.T) {
 	}
 	if len(body) != 1024 {
 		t.Errorf("body length = %d, want 1024", len(body))
+	}
+}
+
+func TestParseRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name  string
+		value string
+		want  time.Duration
+	}{
+		{"seconds", "5", 5 * time.Second},
+		{"zero", "0", 0},
+		{"negative", "-3", 0},
+		{"huge", "99999999999999", maxRetryAfter},
+		{"over cap", "120", maxRetryAfter},
+		{"http date", now.Add(30 * time.Second).Format(http.TimeFormat), 30 * time.Second},
+		{"far http date", now.Add(time.Hour).Format(http.TimeFormat), maxRetryAfter},
+		{"past http date", now.Add(-time.Minute).Format(http.TimeFormat), 0},
+		{"empty", "", 0},
+		{"garbage", "soon", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parseRetryAfter(tt.value, now); got != tt.want {
+				t.Errorf("parseRetryAfter(%q) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRetryDelay(t *testing.T) {
+	limited := func(after time.Duration) error {
+		return &StatusError{StatusCode: http.StatusTooManyRequests, RetryAfter: after}
+	}
+	tests := []struct {
+		name    string
+		attempt int
+		err     error
+		want    time.Duration
+	}{
+		{"first retry backoff", 1, errors.New("boom"), time.Second},
+		{"third retry backoff", 3, errors.New("boom"), 4 * time.Second},
+		{"backoff capped", 7, errors.New("boom"), 30 * time.Second},
+		{"retry after beats backoff", 1, limited(10 * time.Second), 10 * time.Second},
+		{"backoff beats retry after", 5, limited(5 * time.Second), 16 * time.Second},
+		{"wrapped retry after", 1, fmt.Errorf("get-entries [0-9]: all 3 retries exhausted: %w", limited(10*time.Second)), 10 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := retryDelay(tt.attempt, tt.err); got != tt.want {
+				t.Errorf("retryDelay(%d) = %v, want %v", tt.attempt, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDoRequest_RetryAfterHeader(t *testing.T) {
+	tests := []struct {
+		status int
+		want   time.Duration
+	}{
+		{http.StatusTooManyRequests, 7 * time.Second},
+		{http.StatusServiceUnavailable, 7 * time.Second},
+		{http.StatusInternalServerError, 0},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprint(tt.status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Retry-After", "7")
+				w.WriteHeader(tt.status)
+			}))
+			defer srv.Close()
+
+			client := NewClient(srv.URL, 5*time.Second, 0)
+			_, err := client.doRequest(context.Background(), srv.URL)
+			statusErr, ok := errors.AsType[*StatusError](err)
+			if !ok || statusErr.RetryAfter != tt.want {
+				t.Errorf("error = %v, want RetryAfter %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDoRequestWithRetry_RetryAfterRespectsContext(t *testing.T) {
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	client := NewClient(srv.URL, 5*time.Second, 3)
+	start := time.Now()
+	if _, err := client.TreeSize(ctx); err == nil {
+		t.Fatal("expected error from cancelled context")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("took %v, want the Retry-After wait to end with the context", elapsed)
+	}
+	if attempts != 1 {
+		t.Errorf("attempts = %d, want 1", attempts)
 	}
 }

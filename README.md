@@ -199,7 +199,7 @@ Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs ret
 
 ### Adaptive concurrency
 
-The worker pool starts with 1 goroutine and ramps up every `500ms` if the error rate stays below `10%`. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff. A batch that still fails, or comes back empty, is requested up to three more times, except after a 4xx response other than 429. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap.
+The worker pool starts with 1 goroutine and ramps up every `500ms` if the error rate stays below `10%`. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff, waiting longer when a 429 or 503 response asks for it (at most 60 seconds). 4xx responses other than 429 are not retried. A batch that still fails, or comes back empty, is requested up to three more times. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap.
 
 ### Monitor mode
 

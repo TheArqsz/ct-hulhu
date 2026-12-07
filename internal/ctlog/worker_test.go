@@ -476,3 +476,23 @@ func TestFetchRange_GiveUpAfterPartialDeliveryRecordsRemainder(t *testing.T) {
 		t.Errorf("delivered %d distinct indices, want 4", len(seen))
 	}
 }
+
+func TestFetchRange_RetryAfterRespectsContext(t *testing.T) {
+	source := &scriptedSource{respond: func(start, end int64, attempt int) ([]RawEntry, error) {
+		if start == 10 {
+			return nil, &StatusError{StatusCode: http.StatusTooManyRequests, URL: "test", RetryAfter: time.Hour}
+		}
+		return span(start, end), nil
+	}}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	results := make(chan EntryBatch, 10)
+	pool.FetchRange(ctx, 0, 30, results)
+	drainIndices(results)
+
+	if n := source.requestsFrom(10); n != 1 {
+		t.Errorf("requests from 10 = %d, want 1", n)
+	}
+}

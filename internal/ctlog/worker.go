@@ -243,12 +243,8 @@ func (wp *WorkerPool) fetchWithRetry(
 		}
 
 		wp.debug("batch [%d-%d] failed, retrying (%d/%d): %v", currentStart, item.end, failures, maxItemRetries, err)
-		if rateLimiter != nil {
-			select {
-			case <-rateLimiter:
-			case <-ctx.Done():
-				return
-			}
+		if sleep(ctx, retryAfter(err)) != nil {
+			return
 		}
 	}
 }
