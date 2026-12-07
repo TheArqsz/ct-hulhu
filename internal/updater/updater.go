@@ -30,6 +30,17 @@ const (
 	maxBinarySize  = 64 << 20
 )
 
+var (
+	apiBase    = "https://api.github.com"
+	executable = func() (string, error) {
+		p, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(p)
+	}
+)
+
 var httpClient = &http.Client{
 	Timeout: 30 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -54,7 +65,7 @@ func GetLatestVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", owner, repo)
+	url := fmt.Sprintf("%s/repos/%s/%s/releases/latest", apiBase, owner, repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
@@ -133,7 +144,7 @@ func Update(ctx context.Context, currentVersion string) error {
 }
 
 func downloadBinary(ctx context.Context, version string) error {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/v%s", owner, repo, version)
+	url := fmt.Sprintf("%s/repos/%s/%s/releases/tags/v%s", apiBase, owner, repo, version)
 
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -164,23 +175,24 @@ func downloadBinary(ctx context.Context, version string) error {
 		return err
 	}
 
-	target := fmt.Sprintf("%s_%s", runtime.GOOS, runtime.GOARCH)
-	var binaryAssetName string
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	binaryAssetName := fmt.Sprintf("%s_%s_%s_%s%s", repo, version, runtime.GOOS, runtime.GOARCH, ext)
 	var downloadURL string
 	var checksumURL string
 	for _, a := range release.Assets {
-		nameLower := strings.ToLower(a.Name)
-		if strings.Contains(nameLower, target) {
-			binaryAssetName = a.Name
+		if a.Name == binaryAssetName {
 			downloadURL = a.BrowserDownloadURL
 		}
-		if nameLower == "checksums.txt" {
+		if a.Name == "checksums.txt" {
 			checksumURL = a.BrowserDownloadURL
 		}
 	}
 
 	if downloadURL == "" {
-		return fmt.Errorf("no binary for %s", target)
+		return fmt.Errorf("no binary %s in release", binaryAssetName)
 	}
 
 	if checksumURL == "" {
@@ -202,7 +214,7 @@ func downloadBinary(ctx context.Context, version string) error {
 	}
 	defer binResp.Body.Close()
 
-	execPath, err := os.Executable()
+	execPath, err := executable()
 	if err != nil {
 		return err
 	}

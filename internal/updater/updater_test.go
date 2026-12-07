@@ -6,11 +6,80 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+type fakeAsset struct {
+	name   string
+	body   []byte
+	sum    string // checksums.txt value; empty means sha256 of body
+	status int    // HTTP status when served; zero means 200
+}
+
+// serveRelease serves a fake release for version with the given assets and a
+// generated checksums.txt. It points apiBase and executable at test doubles and
+// returns the path the running binary is replaced at.
+func serveRelease(t *testing.T, version string, assets ...fakeAsset) string {
+	t.Helper()
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	rel := githubRelease{TagName: "v" + version}
+	var sums strings.Builder
+	for _, a := range assets {
+		sum := a.sum
+		if sum == "" {
+			h := sha256.Sum256(a.body)
+			sum = hex.EncodeToString(h[:])
+		}
+		fmt.Fprintf(&sums, "%s  %s\n", sum, a.name)
+		status := a.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		mux.HandleFunc("/dl/"+a.name, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			w.Write(a.body)
+		})
+		rel.Assets = append(rel.Assets, asset{Name: a.name, BrowserDownloadURL: srv.URL + "/dl/" + a.name})
+	}
+	sumsBody := sums.String()
+	mux.HandleFunc("/dl/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(sumsBody))
+	})
+	rel.Assets = append(rel.Assets, asset{Name: "checksums.txt", BrowserDownloadURL: srv.URL + "/dl/checksums.txt"})
+
+	body, err := json.Marshal(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"latest", "tags/v" + version} {
+		mux.HandleFunc("/repos/"+owner+"/"+repo+"/releases/"+p, func(w http.ResponseWriter, r *http.Request) {
+			w.Write(body)
+		})
+	}
+
+	execPath := filepath.Join(t.TempDir(), "ct-hulhu")
+	if err := os.WriteFile(execPath, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevAPI, prevExec := apiBase, executable
+	apiBase = srv.URL
+	executable = func() (string, error) { return execPath, nil }
+	t.Cleanup(func() { apiBase, executable = prevAPI, prevExec })
+	return execPath
+}
 
 func TestParseVersion(t *testing.T) {
 	tests := []struct {
@@ -272,5 +341,35 @@ func TestVersionDisplayFormat_NoDoubleV(t *testing.T) {
 	got = strings.TrimPrefix(tag, "v")
 	if got != "0.3.1" {
 		t.Errorf("TrimPrefix(%q, \"v\") = %q, want \"0.3.1\"", tag, got)
+	}
+}
+
+func TestDownloadBinaryPicksExactArchiveName(t *testing.T) {
+	ext, makeArchive := ".tar.gz", func(files map[string][]byte) []byte { return makeTarGz(t, files) }
+	if runtime.GOOS == "windows" {
+		ext, makeArchive = ".zip", func(files map[string][]byte) []byte { return makeZip(t, files) }
+	}
+	bin := "ct-hulhu"
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	target := runtime.GOOS + "_" + runtime.GOARCH
+	name := "ct-hulhu_1.0.0_" + target + ext
+	decoyName := "ct-hulhu_1.0.0_" + target + "_debug" + ext
+
+	execPath := serveRelease(t, "1.0.0",
+		fakeAsset{name: name, body: makeArchive(map[string][]byte{bin: []byte("real")})},
+		fakeAsset{name: decoyName, body: makeArchive(map[string][]byte{bin: []byte("decoy")})},
+	)
+
+	if err := downloadBinary(context.Background(), "1.0.0"); err != nil {
+		t.Fatalf("downloadBinary: %v", err)
+	}
+	got, err := os.ReadFile(execPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "real" {
+		t.Errorf("installed %q, want %q", got, "real")
 	}
 }
