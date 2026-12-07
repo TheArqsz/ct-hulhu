@@ -469,6 +469,50 @@ func TestBuildResult_IssuerFallback(t *testing.T) {
 	}
 }
 
+func TestBuildResult_CommonNameDomains(t *testing.T) {
+	tests := []struct {
+		name        string
+		cn          string
+		dnsNames    []string
+		wantDomains []string
+	}{
+		{"hostname cn", "app.example.com", []string{"app.example.com"}, []string{"app.example.com"}},
+		{"wildcard cn", "*.example.com", nil, []string{"*.example.com"}},
+		{"non-hostname cn", "WoSign EV SSL Pro CA", []string{"app.example.com"}, []string{"app.example.com"}},
+		{"cn without dot", "localhost", nil, nil},
+		{"cn with invalid chars", "exa mple.com", nil, nil},
+		{"cn mixed case", "App.Example.COM", nil, []string{"app.example.com"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			der := makeTestCert(t, tt.cn, tt.dnsNames, nil, nil)
+			cert, err := x509.ParseCertificate(der)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := New(nil)
+			result := p.buildResult(&ctlog.CertInfo{Cert: cert, Timestamp: time.Now()}, "")
+
+			if len(result.Domains) != len(tt.wantDomains) {
+				t.Fatalf("Domains = %v, want %v", result.Domains, tt.wantDomains)
+			}
+			got := make(map[string]bool, len(result.Domains))
+			for _, d := range result.Domains {
+				got[d] = true
+			}
+			for _, want := range tt.wantDomains {
+				if !got[want] {
+					t.Errorf("Domains = %v, missing %q", result.Domains, want)
+				}
+			}
+			if result.CommonName != tt.cn {
+				t.Errorf("CommonName = %q, want %q", result.CommonName, tt.cn)
+			}
+		})
+	}
+}
+
 func TestContainsFoldASCII_WorstCase(t *testing.T) {
 	data := bytes.Repeat([]byte("A"), 1_000_000)
 

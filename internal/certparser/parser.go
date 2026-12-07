@@ -224,8 +224,8 @@ func (p *Parser) buildResult(info *ctlog.CertInfo, logURL string) *ctlog.CertRes
 	cert := info.Cert
 
 	domainSet := make(map[string]struct{})
-	if cert.Subject.CommonName != "" {
-		domainSet[strings.ToLower(cert.Subject.CommonName)] = struct{}{}
+	if cn := strings.ToLower(cert.Subject.CommonName); isHostname(cn) {
+		domainSet[cn] = struct{}{}
 	}
 	for _, name := range cert.DNSNames {
 		domainSet[strings.ToLower(name)] = struct{}{}
@@ -268,6 +268,22 @@ func (p *Parser) buildResult(info *ctlog.CertInfo, logURL string) *ctlog.CertRes
 		LogURL:     logURL,
 		Serial:     serial,
 	}
+}
+
+func isHostname(name string) bool {
+	name = strings.TrimPrefix(name, "*.")
+	if !strings.Contains(name, ".") {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Parser) resultMatchesDomain(result *ctlog.CertResult) bool {
