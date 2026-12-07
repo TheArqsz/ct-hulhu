@@ -156,14 +156,14 @@ STATE:
 CT logs are append-only Merkle trees of TLS certificates. Every publicly trusted CA must submit certificates before issuance ([Chrome CT policy](https://googlechrome.github.io/CertificateTransparency/ct_policy.html)). The protocol exposes two endpoints we care about:
 
 - **`get-sth`** - Returns the [Signed Tree Head](https://datatracker.ietf.org/doc/html/rfc6962#section-4.3) (current tree size + root hash). This is how we know how many entries exist and detect new ones.
-- **`get-entries?start=N&end=M`** - Returns raw log entries ([MerkleTreeLeaf](https://datatracker.ietf.org/doc/html/rfc6962#section-3.4) structures containing DER-encoded certificates).
+- **`get-entries?start=N&end=M`** - Returns raw log entries ([MerkleTreeLeaf](https://datatracker.ietf.org/doc/html/rfc6962#section-3.4) structures; X.509 entries carry the DER-encoded certificate in `leaf_input`, precertificate entries in `extra_data`).
 
 ### Scraping pipeline
 
 1. Query `get-sth` to get the tree size
 2. Generate batch ranges based on `-start`, `-n`, `-from-end`
 3. Adaptive worker pool fetches batches concurrently (starts with 1 worker, ramps up based on error rate)
-4. Each entry's `leaf_input` is decoded from base64, then the structure is parsed to extract the DER certificate
+4. Each entry's `leaf_input` is decoded from base64 and parsed as a MerkleTreeLeaf. X.509 entries yield the DER certificate from `leaf_input`, while precertificate entries take it from `extra_data` because the leaf only carries the TBSCertificate
 5. **Fast-path filtering**: if `-d` is set, raw DER bytes are scanned for the target domain string *before* full X.509 parsing. Domain names appear as ASCII in DER-encoded certs (per [RFC 5280 encoding rules](https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.6)), so this is a cheap pre-filter that avoids expensive ASN.1 parsing on non-matching entries.
 6. Full [X.509](https://datatracker.ietf.org/doc/html/rfc5280) parse extracts Subject CN, DNS SANs, IP SANs, email SANs, issuer, serial, validity
 7. Domain matching supports exact, subdomain (`.example.com` matches `sub.example.com`) and wildcard certs (`*.example.com`)
