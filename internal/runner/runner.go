@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -156,6 +157,15 @@ func (r *Runner) scrape(ctx context.Context) error {
 		log.Info("filtering for domains: %s", strings.Join(domains, ", "))
 	}
 
+	if err := r.scrapeTargets(ctx, targets, parser, writer); err != nil {
+		return err
+	}
+
+	log.Success("done - %d unique results written", writer.Stats())
+	return nil
+}
+
+func (r *Runner) scrapeTargets(ctx context.Context, targets []logTarget, parser *certparser.Parser, writer *output.Writer) error {
 	failed := 0
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
@@ -170,8 +180,6 @@ func (r *Runner) scrape(ctx context.Context) error {
 	if failed == len(targets) && ctx.Err() == nil {
 		return fmt.Errorf("all %d logs failed", len(targets))
 	}
-
-	log.Success("done - %d unique results written", writer.Stats())
 	return nil
 }
 
@@ -315,7 +323,10 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 		return err
 	}
 	if processed.Load() == 0 {
-		return fmt.Errorf("no entries fetched")
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errors.New("no entries fetched")
 	}
 
 	elapsed := time.Since(startTime)
