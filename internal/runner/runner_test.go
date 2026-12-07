@@ -218,7 +218,10 @@ func TestSaveProgress_CreatesDir(t *testing.T) {
 func TestCollectDomains_FromOptions(t *testing.T) {
 	configureLogger(true, false, true)
 	r := &Runner{opts: &Options{Domain: stringSlice{"example.com", "other.com"}}}
-	domains := r.collectDomains()
+	domains, err := r.collectDomains()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if len(domains) != 2 {
 		t.Fatalf("expected 2 domains, got %d", len(domains))
 	}
@@ -234,9 +237,31 @@ func TestCollectDomains_FromFile(t *testing.T) {
 		Domain:     stringSlice{"cli-domain.com"},
 		DomainFile: path,
 	}}
-	domains := r.collectDomains()
+	domains, err := r.collectDomains()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if len(domains) != 2 {
 		t.Fatalf("expected 2 domains, got %d: %v", len(domains), domains)
+	}
+}
+
+func TestCollectDomains_MissingFile(t *testing.T) {
+	configureLogger(true, false, true)
+	r := &Runner{opts: &Options{DomainFile: filepath.Join(t.TempDir(), "missing.txt")}}
+	if _, err := r.collectDomains(); err == nil {
+		t.Fatal("expected error for unreadable domain file")
+	}
+}
+
+func TestCollectDomains_EmptyFile(t *testing.T) {
+	configureLogger(true, false, true)
+	path := filepath.Join(t.TempDir(), "domains.txt")
+	os.WriteFile(path, []byte("# only comments\n\n"), 0o644)
+
+	r := &Runner{opts: &Options{DomainFile: path}}
+	if _, err := r.collectDomains(); err == nil {
+		t.Fatal("expected error for domain file without domains")
 	}
 }
 

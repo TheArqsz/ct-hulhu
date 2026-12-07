@@ -117,7 +117,10 @@ func (r *Runner) listLogs(ctx context.Context) error {
 }
 
 func (r *Runner) scrape(ctx context.Context) error {
-	domains := r.collectDomains()
+	domains, err := r.collectDomains()
+	if err != nil {
+		return err
+	}
 
 	logURLs, err := r.resolveLogURLs(ctx)
 	if err != nil {
@@ -277,7 +280,10 @@ func (r *Runner) scrapeLog(ctx context.Context, logURL string, parser *certparse
 }
 
 func (r *Runner) monitor(ctx context.Context) error {
-	domains := r.collectDomains()
+	domains, err := r.collectDomains()
+	if err != nil {
+		return err
+	}
 
 	logURLs, err := r.resolveLogURLs(ctx)
 	if err != nil {
@@ -454,17 +460,19 @@ func (r *Runner) parseBatch(batch ctlog.EntryBatch, parser *certparser.Parser, w
 	wg.Wait()
 }
 
-func (r *Runner) collectDomains() []string {
+func (r *Runner) collectDomains() ([]string, error) {
 	var domains []string
 	domains = append(domains, r.opts.Domain...)
 
 	if r.opts.DomainFile != "" {
 		fileDomains, err := readLinesFromFile(r.opts.DomainFile)
 		if err != nil {
-			log.Warning("reading domain file: %v", err)
-		} else {
-			domains = append(domains, fileDomains...)
+			return nil, fmt.Errorf("reading domain file: %w", err)
 		}
+		if len(fileDomains) == 0 {
+			return nil, fmt.Errorf("domain file %s contains no domains", r.opts.DomainFile)
+		}
+		domains = append(domains, fileDomains...)
 	}
 
 	if hasStdin() {
@@ -477,7 +485,7 @@ func (r *Runner) collectDomains() []string {
 		}
 	}
 
-	return domains
+	return domains, nil
 }
 
 func (r *Runner) resolveLogURLs(ctx context.Context) ([]string, error) {
