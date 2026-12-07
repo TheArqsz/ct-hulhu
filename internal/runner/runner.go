@@ -102,21 +102,25 @@ func (r *Runner) listLogs(ctx context.Context) error {
 			fmt.Println(string(data))
 		}
 	} else {
-		fmt.Printf("%-12s %-8s %-50s %-45s %s\n", "STATE", "TYPE", "DESCRIPTION", "URL", "OPERATOR")
-		fmt.Println(strings.Repeat("-", 150))
-		for _, l := range logs {
-			fmt.Printf("%-12s %-8s %-50s %-45s %s\n",
-				l.Log.CurrentState(),
-				l.Type(),
-				truncate(output.Sanitize(l.Log.Description), 48),
-				truncate(l.Log.FullURL(), 43),
-				output.Sanitize(l.Operator),
-			)
-		}
+		writeLogTable(os.Stdout, logs)
 		fmt.Printf("\nTotal: %d logs\n", len(logs))
 	}
 
 	return nil
+}
+
+func writeLogTable(w io.Writer, logs []loglist.LogWithOperator) {
+	fmt.Fprintf(w, "%-12s %-8s %-50s %-20s %s\n", "STATE", "TYPE", "DESCRIPTION", "OPERATOR", "URL")
+	fmt.Fprintln(w, strings.Repeat("-", 150))
+	for _, l := range logs {
+		fmt.Fprintf(w, "%-12s %-8s %-50s %-20s %s\n",
+			l.Log.CurrentState(),
+			l.Type(),
+			truncate(output.Sanitize(l.Log.Description), 48),
+			output.Sanitize(l.Operator),
+			l.Log.FullURL(),
+		)
+	}
 }
 
 func (r *Runner) downloadsWholeLogs() bool {
