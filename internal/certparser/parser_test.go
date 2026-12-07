@@ -678,3 +678,31 @@ func TestParseEntry_IPMatchReturnsAllNames(t *testing.T) {
 		t.Errorf("Domains = %v, want 2 names", result.Domains)
 	}
 }
+
+func TestNormalizeDomain_IDN(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"München.de", "xn--mnchen-3ya.de"},
+		{"  MÜNCHEN.de.", "xn--mnchen-3ya.de"},
+		{"faß.de", "xn--fa-hia.de"},
+		{"*.münchen.de", "xn--mnchen-3ya.de"},
+	}
+	for _, tt := range tests {
+		got, err := NormalizeDomain(tt.in)
+		if err != nil {
+			t.Errorf("NormalizeDomain(%q) error: %v", tt.in, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("NormalizeDomain(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestNormalizeDomain_InvalidIDN(t *testing.T) {
+	if _, err := NormalizeDomain("münch!en.de"); err == nil {
+		t.Error("expected error for invalid internationalised name")
+	}
+}

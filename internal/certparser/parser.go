@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
+	"golang.org/x/net/idna"
 )
 
 type Parser struct {
@@ -25,6 +27,13 @@ func NormalizeDomain(s string) (string, error) {
 	d = strings.TrimSuffix(d, ".")
 	if d == "" {
 		return "", fmt.Errorf("invalid domain filter %q", s)
+	}
+	if strings.IndexFunc(d, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+		ascii, err := idna.Lookup.ToASCII(d)
+		if err != nil {
+			return "", fmt.Errorf("invalid domain filter %q: %w", s, err)
+		}
+		d = ascii
 	}
 	if addr, err := netip.ParseAddr(d); err == nil {
 		return addr.Unmap().String(), nil
