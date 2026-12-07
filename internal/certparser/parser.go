@@ -2,7 +2,6 @@ package certparser
 
 import (
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -31,16 +30,11 @@ func New(domains []string) *Parser {
 }
 
 func (p *Parser) ParseEntry(entry ctlog.RawEntry, index int64, logURL string) (*ctlog.CertResult, error) {
-	leafBytes, err := base64.StdEncoding.DecodeString(entry.LeafInput)
-	if err != nil {
-		return nil, fmt.Errorf("decoding leaf_input: %w", err)
-	}
-
-	if len(p.domainFilter) > 0 && !p.rawBytesMatchDomain(leafBytes) {
+	if len(p.domainFilter) > 0 && !p.rawBytesMatchDomain(entry.LeafInput) {
 		return nil, nil
 	}
 
-	certInfo, err := p.parseMerkleTreeLeaf(leafBytes, entry.ExtraData)
+	certInfo, err := p.parseMerkleTreeLeaf(entry.LeafInput, entry.ExtraData)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +148,7 @@ func containsFoldASCII(data, pattern []byte) bool {
 }
 
 // Version (1) | MerkleLeafType (1) | Timestamp (8) | LogEntryType (2) | Entry data...
-func (p *Parser) parseMerkleTreeLeaf(data []byte, extraData string) (*ctlog.CertInfo, error) {
+func (p *Parser) parseMerkleTreeLeaf(data, extraData []byte) (*ctlog.CertInfo, error) {
 	if len(data) < 12 {
 		return nil, fmt.Errorf("leaf data too short: %d bytes", len(data))
 	}
@@ -200,7 +194,7 @@ func (p *Parser) parseX509Entry(data []byte, timestamp time.Time) (*ctlog.CertIn
 	}, nil
 }
 
-func (p *Parser) parsePrecertEntry(data []byte, extraData string, timestamp time.Time) (*ctlog.CertInfo, error) {
+func (p *Parser) parsePrecertEntry(data, extra []byte, timestamp time.Time) (*ctlog.CertInfo, error) {
 	if len(data) < 32+3 {
 		return nil, fmt.Errorf("precert entry data too short")
 	}
@@ -209,10 +203,6 @@ func (p *Parser) parsePrecertEntry(data []byte, extraData string, timestamp time
 		return nil, fmt.Errorf("TBS certificate data truncated")
 	}
 
-	extra, err := base64.StdEncoding.DecodeString(extraData)
-	if err != nil {
-		return nil, fmt.Errorf("decoding extra_data: %w", err)
-	}
 	if len(extra) < 3 {
 		return nil, fmt.Errorf("precert extra_data too short: %d bytes", len(extra))
 	}

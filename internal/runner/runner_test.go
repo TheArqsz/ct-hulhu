@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -406,8 +405,8 @@ func TestParseBatch_CountsParseFailures(t *testing.T) {
 	batch := ctlog.EntryBatch{
 		StartIndex: 0,
 		Entries: []ctlog.RawEntry{
-			{LeafInput: "!!!"},
-			{LeafInput: base64.StdEncoding.EncodeToString(make([]byte, 12))},
+			{LeafInput: []byte("example.com")},
+			{LeafInput: make([]byte, 12)},
 		},
 	}
 	r := &Runner{}

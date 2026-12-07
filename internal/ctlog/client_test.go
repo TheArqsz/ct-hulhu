@@ -1,6 +1,7 @@
 package ctlog
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"net/http"
@@ -80,8 +81,8 @@ func TestGetRawEntries(t *testing.T) {
 	if len(resp.Entries) != 1 {
 		t.Errorf("got %d entries, want 1", len(resp.Entries))
 	}
-	if resp.Entries[0].LeafInput != "dGVzdA==" {
-		t.Errorf("LeafInput = %q, want %q", resp.Entries[0].LeafInput, "dGVzdA==")
+	if !bytes.Equal(resp.Entries[0].LeafInput, []byte("test")) {
+		t.Errorf("LeafInput = %q, want %q", resp.Entries[0].LeafInput, "test")
 	}
 }
 

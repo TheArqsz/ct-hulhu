@@ -13,8 +13,8 @@ type STH struct {
 }
 
 type RawEntry struct {
-	LeafInput string `json:"leaf_input"`
-	ExtraData string `json:"extra_data"`
+	LeafInput []byte `json:"leaf_input"`
+	ExtraData []byte `json:"extra_data"`
 }
 
 type GetEntriesResponse struct {
