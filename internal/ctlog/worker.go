@@ -2,7 +2,10 @@ package ctlog
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,11 +22,18 @@ type WorkerPool struct {
 	maxWorkers int
 	rateLimit  int
 
-	activeWorkers  atomic.Int32
-	errCount       atomic.Int32
-	successCount   atomic.Int32
-	droppedEntries atomic.Int64
-	debugLog       func(format string, args ...any)
+	activeWorkers atomic.Int32
+	errCount      atomic.Int32
+	successCount  atomic.Int32
+	debugLog      func(format string, args ...any)
+
+	mu      sync.Mutex
+	dropped []Range
+}
+
+// Range is a half-open span of entry indices [Start, End).
+type Range struct {
+	Start, End int64
 }
 
 func NewWorkerPool(source Source, batchSize, maxWorkers, rateLimit int) *WorkerPool {
@@ -39,8 +49,24 @@ func (wp *WorkerPool) SetDebugLog(fn func(format string, args ...any)) {
 	wp.debugLog = fn
 }
 
+func (wp *WorkerPool) DroppedRanges() []Range {
+	wp.mu.Lock()
+	defer wp.mu.Unlock()
+	return slices.Clone(wp.dropped)
+}
+
 func (wp *WorkerPool) DroppedEntries() int64 {
-	return wp.droppedEntries.Load()
+	var n int64
+	for _, r := range wp.DroppedRanges() {
+		n += r.End - r.Start
+	}
+	return n
+}
+
+func (wp *WorkerPool) dropRange(r Range) {
+	wp.mu.Lock()
+	defer wp.mu.Unlock()
+	wp.dropped = append(wp.dropped, r)
 }
 
 func (wp *WorkerPool) debug(format string, args ...any) {
@@ -110,11 +136,11 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 			case <-ticker.C:
 				current := int(wp.activeWorkers.Load())
 				successes := wp.successCount.Load()
-				errors := wp.errCount.Load()
+				failures := wp.errCount.Load()
 
-				total := successes + errors
+				total := successes + failures
 				if current < wp.maxWorkers && total > 0 {
-					errorRate := float64(errors) / float64(total)
+					errorRate := float64(failures) / float64(total)
 					if errorRate < 0.1 {
 						wp.debug("ramping up: %d -> %d workers (error rate: %.1f%%)",
 							current, current+1, errorRate*100)
@@ -169,56 +195,79 @@ func (wp *WorkerPool) worker(
 			}
 		}
 
-		wp.fetchWithRetry(ctx, item, results)
+		wp.fetchWithRetry(ctx, item, results, rateLimiter)
 	}
 }
 
-func (wp *WorkerPool) fetchWithRetry(ctx context.Context, item workItem, results chan<- EntryBatch) {
+func (wp *WorkerPool) fetchWithRetry(
+	ctx context.Context,
+	item workItem,
+	results chan<- EntryBatch,
+	rateLimiter <-chan time.Time,
+) {
 	currentStart := item.start
+	failures := 0
 
 	for currentStart <= item.end {
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
-		default:
 		}
 
 		entries, err := wp.source.Entries(ctx, currentStart, item.end)
-		if err != nil {
-			if ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return
+		}
+
+		if err == nil && len(entries) > 0 {
+			wp.successCount.Add(1)
+			failures = 0
+			wp.debug("batch [%d-%d] fetched %d entries", currentStart, currentStart+int64(len(entries))-1, len(entries))
+			select {
+			case results <- EntryBatch{StartIndex: currentStart, Entries: entries}:
+			case <-ctx.Done():
 				return
 			}
-			wp.errCount.Add(1)
-			dropped := item.end - currentStart + 1
-			wp.droppedEntries.Add(dropped)
+			currentStart += int64(len(entries))
+			continue
+		}
+
+		if err == nil {
+			err = errors.New("empty response")
+		}
+		wp.errCount.Add(1)
+		failures++
+
+		if isPermanent(err) || failures > maxItemRetries {
+			wp.dropRange(Range{Start: currentStart, End: item.end + 1})
 			wp.debug("batch [%d-%d] failed, dropping: %v", currentStart, item.end, err)
 			return
 		}
 
-		wp.successCount.Add(1)
-
-		if len(entries) == 0 {
-			return
+		wp.debug("batch [%d-%d] failed, retrying (%d/%d): %v", currentStart, item.end, failures, maxItemRetries, err)
+		if rateLimiter != nil {
+			select {
+			case <-rateLimiter:
+			case <-ctx.Done():
+				return
+			}
 		}
-
-		wp.debug("batch [%d-%d] fetched %d entries", currentStart, currentStart+int64(len(entries))-1, len(entries))
-		select {
-		case results <- EntryBatch{StartIndex: currentStart, Entries: entries}:
-		case <-ctx.Done():
-			return
-		}
-
-		currentStart += int64(len(entries))
 	}
 }
 
+// isPermanent reports whether err is a client error that a retry cannot fix.
+func isPermanent(err error) bool {
+	statusErr, ok := errors.AsType[*StatusError](err)
+	return ok && statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 &&
+		statusErr.StatusCode != http.StatusTooManyRequests
+}
+
 func (wp *WorkerPool) ErrorInfo() string {
-	errors := wp.errCount.Load()
+	failures := wp.errCount.Load()
 	successes := wp.successCount.Load()
-	total := errors + successes
+	total := failures + successes
 	if total == 0 {
 		return "no requests made"
 	}
 	return fmt.Sprintf("%d errors / %d total requests (%.1f%% error rate)",
-		errors, total, float64(errors)/float64(total)*100)
+		failures, total, float64(failures)/float64(total)*100)
 }

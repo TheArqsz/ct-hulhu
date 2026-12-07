@@ -2,6 +2,7 @@ package ctlog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -265,5 +266,213 @@ func TestFetchRange_RateLimit(t *testing.T) {
 	}
 
 	for range results {
+	}
+}
+
+type scriptedSource struct {
+	mu       sync.Mutex
+	requests [][2]int64
+	respond  func(start, end int64, attempt int) ([]RawEntry, error)
+}
+
+func (s *scriptedSource) TreeSize(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (s *scriptedSource) Entries(_ context.Context, start, end int64) ([]RawEntry, error) {
+	s.mu.Lock()
+	attempt := 0
+	for _, r := range s.requests {
+		if r[0] == start {
+			attempt++
+		}
+	}
+	s.requests = append(s.requests, [2]int64{start, end})
+	s.mu.Unlock()
+	return s.respond(start, end, attempt)
+}
+
+func (s *scriptedSource) requestsFrom(start int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range s.requests {
+		if r[0] == start {
+			n++
+		}
+	}
+	return n
+}
+
+func span(start, end int64) []RawEntry {
+	return make([]RawEntry, end-start+1)
+}
+
+func drainIndices(results <-chan EntryBatch) map[int64]int {
+	seen := make(map[int64]int)
+	for b := range results {
+		for i := range b.Entries {
+			seen[b.StartIndex+int64(i)]++
+		}
+	}
+	return seen
+}
+
+func TestFetchRange_RecoversFromTransientFailure(t *testing.T) {
+	source := &scriptedSource{respond: func(start, end int64, attempt int) ([]RawEntry, error) {
+		if start == 10 && attempt == 0 {
+			return nil, errors.New("boom")
+		}
+		return span(start, end), nil
+	}}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	seen := drainIndices(results)
+
+	if len(seen) != 30 {
+		t.Errorf("delivered %d distinct indices, want 30", len(seen))
+	}
+	if ranges := pool.DroppedRanges(); len(ranges) != 0 {
+		t.Errorf("DroppedRanges() = %v, want none", ranges)
+	}
+}
+
+func TestFetchRange_MidBatchFailureResumesFromRemainder(t *testing.T) {
+	source := &scriptedSource{respond: func(start, end int64, attempt int) ([]RawEntry, error) {
+		switch {
+		case start == 0:
+			return span(0, 3), nil
+		case start == 4 && attempt == 0:
+			return nil, errors.New("boom")
+		}
+		return span(start, end), nil
+	}}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 10, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	seen := drainIndices(results)
+
+	want := [][2]int64{{0, 9}, {4, 9}, {4, 9}}
+	if !slices.Equal(source.requests, want) {
+		t.Errorf("requests = %v, want %v", source.requests, want)
+	}
+	for idx := int64(0); idx < 10; idx++ {
+		if seen[idx] != 1 {
+			t.Errorf("index %d delivered %d times, want 1", idx, seen[idx])
+		}
+	}
+	if ranges := pool.DroppedRanges(); len(ranges) != 0 {
+		t.Errorf("DroppedRanges() = %v, want none", ranges)
+	}
+}
+
+func TestFetchRange_EmptyResponseRetriedThenRecorded(t *testing.T) {
+	source := &scriptedSource{respond: func(start, end int64, attempt int) ([]RawEntry, error) {
+		if start == 10 {
+			return nil, nil
+		}
+		return span(start, end), nil
+	}}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	seen := drainIndices(results)
+
+	if n := source.requestsFrom(10); n != maxItemRetries+1 {
+		t.Errorf("requests from 10 = %d, want %d", n, maxItemRetries+1)
+	}
+	if want := []Range{{Start: 10, End: 20}}; !slices.Equal(pool.DroppedRanges(), want) {
+		t.Errorf("DroppedRanges() = %v, want %v", pool.DroppedRanges(), want)
+	}
+	if got := pool.DroppedEntries(); got != 10 {
+		t.Errorf("DroppedEntries() = %d, want 10", got)
+	}
+	if len(seen) != 20 {
+		t.Errorf("delivered %d distinct indices, want 20", len(seen))
+	}
+}
+
+func TestFetchRange_PermanentClientErrorNotRetried(t *testing.T) {
+	source := &scriptedSource{respond: func(start, end int64, attempt int) ([]RawEntry, error) {
+		if start == 10 {
+			return nil, &StatusError{StatusCode: http.StatusForbidden, URL: "test"}
+		}
+		return span(start, end), nil
+	}}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	drainIndices(results)
+
+	if n := source.requestsFrom(10); n != 1 {
+		t.Errorf("requests from 10 = %d, want 1", n)
+	}
+	if want := []Range{{Start: 10, End: 20}}; !slices.Equal(pool.DroppedRanges(), want) {
+		t.Errorf("DroppedRanges() = %v, want %v", pool.DroppedRanges(), want)
+	}
+}
+
+func TestFetchRange_RateLimitedIsRetried(t *testing.T) {
+	source := &scriptedSource{respond: func(start, end int64, attempt int) ([]RawEntry, error) {
+		if start == 10 && attempt < 2 {
+			return nil, &StatusError{StatusCode: http.StatusTooManyRequests, URL: "test"}
+		}
+		return span(start, end), nil
+	}}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 30, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	drainIndices(results)
+
+	if n := source.requestsFrom(10); n != 3 {
+		t.Errorf("requests from 10 = %d, want 3", n)
+	}
+	if ranges := pool.DroppedRanges(); len(ranges) != 0 {
+		t.Errorf("DroppedRanges() = %v, want none", ranges)
+	}
+}
+
+func TestFetchRange_GiveUpAfterPartialDeliveryRecordsRemainder(t *testing.T) {
+	source := &scriptedSource{respond: func(start, end int64, attempt int) ([]RawEntry, error) {
+		if start == 0 {
+			return span(0, 3), nil
+		}
+		if start == 4 {
+			return nil, errors.New("boom")
+		}
+		return span(start, end), nil
+	}}
+	pool := NewWorkerPool(source, 10, 1, 0)
+
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 10, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	seen := drainIndices(results)
+
+	if want := []Range{{Start: 4, End: 10}}; !slices.Equal(pool.DroppedRanges(), want) {
+		t.Errorf("DroppedRanges() = %v, want %v", pool.DroppedRanges(), want)
+	}
+	if got := pool.DroppedEntries(); got != 6 {
+		t.Errorf("DroppedEntries() = %d, want 6", got)
+	}
+	if len(seen) != 4 {
+		t.Errorf("delivered %d distinct indices, want 4", len(seen))
 	}
 }
