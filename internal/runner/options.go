@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -12,12 +13,34 @@ type stringSlice []string
 
 func (s *stringSlice) String() string { return strings.Join(*s, ",") }
 func (s *stringSlice) Set(val string) error {
+	var added bool
 	for _, v := range strings.Split(val, ",") {
 		v = strings.TrimSpace(v)
 		if v != "" {
 			*s = append(*s, v)
+			added = true
 		}
 	}
+	if !added {
+		return errors.New("must contain at least one non-empty value")
+	}
+	return nil
+}
+
+type pathValue struct{ dst *string }
+
+func (p pathValue) String() string {
+	if p.dst == nil {
+		return ""
+	}
+	return *p.dst
+}
+
+func (p pathValue) Set(val string) error {
+	if strings.TrimSpace(val) == "" {
+		return errors.New("must not be empty")
+	}
+	*p.dst = val
 	return nil
 }
 
@@ -61,7 +84,7 @@ func ParseOptions() *Options {
 
 	flag.Var(&opts.Domain, "d", "target domain(s) to filter (comma-separated, can be repeated, - reads stdin)")
 	flag.Var(&opts.Domain, "domain", "target domain(s) to filter (comma-separated, can be repeated, - reads stdin)")
-	flag.StringVar(&opts.DomainFile, "df", "", "file containing target domains (one per line)")
+	flag.Var(pathValue{&opts.DomainFile}, "df", "file containing target domains (one per line)")
 
 	flag.Var(&opts.LogURL, "lu", "CT log URL(s) to scrape (comma-separated, can be repeated)")
 	flag.Var(&opts.LogURL, "log-url", "CT log URL(s) to scrape (comma-separated, can be repeated)")

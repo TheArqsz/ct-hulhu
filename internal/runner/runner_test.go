@@ -328,9 +328,32 @@ func TestStringSlice_Set(t *testing.T) {
 
 func TestStringSlice_SetEmpty(t *testing.T) {
 	var s stringSlice
-	s.Set(",, ,")
+	if err := s.Set(",, ,"); err == nil {
+		t.Error("expected error for input without non-empty values")
+	}
 	if len(s) != 0 {
 		t.Errorf("expected 0 values for empty input, got %d: %v", len(s), s)
+	}
+}
+
+func TestPathValue_SetEmpty(t *testing.T) {
+	var path string
+	v := pathValue{&path}
+	if err := v.Set("  "); err == nil {
+		t.Error("expected error for blank path")
+	}
+	if path != "" {
+		t.Errorf("expected path to stay empty, got %q", path)
+	}
+}
+
+func TestPathValue_Set(t *testing.T) {
+	var path string
+	if err := (pathValue{&path}).Set("domains.txt"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if path != "domains.txt" {
+		t.Errorf("path = %q, want %q", path, "domains.txt")
 	}
 }
 
