@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/TheArqsz/ct-hulhu/internal/certparser"
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
@@ -78,6 +77,7 @@ func TestProbeLog(t *testing.T) {
 		name       string
 		checkpoint int
 		sth        int
+		flaky      bool
 		wantTiled  bool
 		wantErr    bool
 	}{
@@ -85,12 +85,23 @@ func TestProbeLog(t *testing.T) {
 		{name: "rfc 6962 log", checkpoint: http.StatusNotFound, sth: http.StatusOK},
 		{name: "neither", checkpoint: http.StatusNotFound, sth: http.StatusNotFound, wantErr: true},
 		{name: "server errors", checkpoint: http.StatusInternalServerError, sth: http.StatusBadGateway, wantErr: true},
+		{name: "transient checkpoint error", checkpoint: http.StatusOK, sth: http.StatusNotFound, flaky: true, wantTiled: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			checkpoints := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/checkpoint":
+					mu.Lock()
+					checkpoints++
+					first := checkpoints == 1
+					mu.Unlock()
+					if tt.flaky && first {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
 					if tt.checkpoint != http.StatusOK {
 						w.WriteHeader(tt.checkpoint)
 						return
@@ -108,12 +119,8 @@ func TestProbeLog(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			r := New(&Options{Timeout: 5, Retries: 5})
-			start := time.Now()
+			r := New(&Options{Timeout: 5, Retries: 1})
 			target, err := r.probeLog(context.Background(), srv.URL+"/")
-			if elapsed := time.Since(start); elapsed > 5*time.Second {
-				t.Errorf("probe took %v, want no retry backoff", elapsed)
-			}
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("probeLog() = %+v, want error", target)
@@ -151,5 +158,16 @@ func TestDownloadsWholeLogs(t *testing.T) {
 				t.Errorf("downloadsWholeLogs() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestResolveLogTargetsSkipsFailedProbe(t *testing.T) {
+	r := New(&Options{Timeout: 1, Retries: 0, LogURL: []string{"https://127.0.0.1:1/"}})
+	targets, err := r.resolveLogTargets(context.Background())
+	if err != nil {
+		t.Fatalf("resolveLogTargets() error: %v", err)
+	}
+	if len(targets) != 0 {
+		t.Errorf("targets = %+v, want the failed log skipped", targets)
 	}
 }
