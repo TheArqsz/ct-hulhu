@@ -1,3 +1,12 @@
+## [1.1.7](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.6...v1.1.7) (2026-12-07)
+
+
+### Bug Fixes
+
+* **certparser:** convert internationalised domain filters to punycode ([c0f4677](https://github.com/TheArqsz/ct-hulhu/commit/c0f4677af67f63961edac7ca6931d4f7d14833ed))
+* **certparser:** match IP address filters against IP SANs ([d173b72](https://github.com/TheArqsz/ct-hulhu/commit/d173b726b4a850938235904acce3cbbea6fdc51a))
+* **certparser:** normalise trailing dot, wildcard and empty domain filters ([cc5f7e9](https://github.com/TheArqsz/ct-hulhu/commit/cc5f7e97aa3dedbd23b80ab8f766bdb86693dafc))
+
 ## [1.1.6](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.5...v1.1.6) (2026-12-07)
 
 
