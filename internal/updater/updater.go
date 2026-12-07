@@ -116,7 +116,7 @@ func parseVersion(v string) [3]int {
 	var result [3]int
 	cleaned := strings.TrimLeft(v, "v")
 	for i, p := range strings.SplitN(cleaned, ".", 3) {
-		fmt.Sscanf(p, "%d", &result[i])
+		_, _ = fmt.Sscanf(p, "%d", &result[i])
 	}
 	return result
 }
@@ -264,7 +264,7 @@ func downloadBinary(ctx context.Context, version string) error {
 	if err := os.WriteFile(tmpPath, binaryData, 0o755); err != nil {
 		return err
 	}
-	defer os.Remove(tmpPath)
+	defer func() { _ = os.Remove(tmpPath) }()
 
 	return os.Rename(tmpPath, execPath)
 }
@@ -274,7 +274,7 @@ func extractFromTarGz(data []byte, binaryName string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer gr.Close()
+	defer func() { _ = gr.Close() }()
 
 	tr := tar.NewReader(gr)
 	for {

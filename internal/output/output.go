@@ -165,8 +165,8 @@ func (w *Writer) writeJSON(result *ctlog.CertResult) {
 		fmt.Fprintf(os.Stderr, "[ERR] json marshal: %v\n", err)
 		return
 	}
-	w.bw.Write(data)
-	w.bw.WriteByte('\n')
+	_, _ = w.bw.Write(data)
+	_ = w.bw.WriteByte('\n')
 }
 
 func (w *Writer) Close() error {

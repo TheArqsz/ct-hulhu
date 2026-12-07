@@ -151,7 +151,7 @@ func (r *Runner) scrape(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 
 	parser := certparser.New(domains)
 
@@ -413,7 +413,7 @@ func (r *Runner) monitor(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 
 	parser := certparser.New(domains)
 
@@ -558,7 +558,7 @@ func (r *Runner) pollLog(
 		}
 		failed = append(failed, r.fetchAndProcess(ctx, source, target, rg.Start, rg.End, parser, writer)...)
 	}
-	writer.Flush()
+	_ = writer.Flush()
 	if ctx.Err() != nil {
 		return prevSize, gaps
 	}
@@ -703,7 +703,6 @@ func (r *Runner) probeLog(ctx context.Context, url string) (logTarget, error) {
 		if err == nil {
 			return logTarget{url: url, tiled: true}, nil
 		}
-		lastErr = err
 
 		_, err = ctlog.NewClient(url, timeout, retries).TreeSize(ctx)
 		if err == nil {
@@ -829,10 +828,10 @@ func writeFileAtomic(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
@@ -856,7 +855,7 @@ func readLinesFromFile(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	return readLines(f)
 }
