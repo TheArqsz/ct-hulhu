@@ -190,7 +190,7 @@ Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs ret
 
 1. Query `get-sth` (RFC 6962) or `checkpoint` (tiled) to get the tree size
 2. Generate batch ranges based on `-start`, `-n`, `-from-end`
-3. Adaptive worker pool fetches batches concurrently (starts with 1 worker, ramps up based on error rate)
+3. Adaptive worker pool fetches batches concurrently (starts with 1 worker and scales on the error rate)
 4. RFC 6962 entries are returned as base64 `leaf_input` and `extra_data`. Tiled entries are read from data tiles and converted to the same layout. Each entry is parsed as a MerkleTreeLeaf. X.509 certificates are read from `leaf_input`, precertificates from `extra_data`
 5. **Fast-path filtering**: if `-d` is set, raw DER bytes are scanned for the target domain string *before* full X.509 parsing. Domain names appear as ASCII in DER-encoded certs (per [RFC 5280 encoding rules](https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.6)), so this is a cheap pre-filter that avoids expensive ASN.1 parsing on non-matching entries.
 6. Full [X.509](https://datatracker.ietf.org/doc/html/rfc5280) parse extracts Subject CN, DNS SANs, IP SANs, email SANs, issuer, serial, validity
@@ -199,7 +199,7 @@ Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs ret
 
 ### Adaptive concurrency
 
-The worker pool starts with 1 goroutine and ramps up every `500ms` if the error rate stays below `10%`. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff, waiting longer when a 429 or 503 response asks for it (at most 60 seconds). 4xx responses other than 429 are not retried. A batch that still fails, or comes back empty, is requested up to three more times. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap.
+The worker pool starts with 1 goroutine. Every `500ms` it adds one if fewer than `10%` of the requests since the last check failed, and removes one if `25%` or more did. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff, waiting longer when a 429 or 503 response asks for it (at most 60 seconds). 4xx responses other than 429 are not retried. A batch that still fails, or comes back empty, is requested up to three more times. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap.
 
 ### Monitor mode
 

@@ -100,11 +100,12 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 		}
 	}()
 
-	exited := make(chan struct{}, wp.maxWorkers)
-	live := 0
+	exited := make(chan bool, wp.maxWorkers)
+	stop := make(chan struct{}, wp.maxWorkers)
+	live, retiring := 0, 0
 	spawn := func() {
 		live++
-		go wp.worker(ctx, work, results, exited)
+		go wp.worker(ctx, work, results, stop, exited)
 	}
 	for range min(1, wp.maxWorkers) {
 		spawn()
@@ -113,39 +114,66 @@ func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results 
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 
+	var prevSuccesses, prevFailures int32
 	for live > 0 {
 		select {
-		case <-exited:
+		case wasRetired := <-exited:
 			live--
+			if wasRetired {
+				retiring--
+			}
 		case <-ticker.C:
 			successes := wp.successCount.Load()
 			failures := wp.errCount.Load()
+			windowSuccesses, windowFailures := successes-prevSuccesses, failures-prevFailures
+			prevSuccesses, prevFailures = successes, failures
 
-			total := successes + failures
-			if live < wp.maxWorkers && total > 0 {
-				errorRate := float64(failures) / float64(total)
-				if errorRate < 0.1 {
-					wp.debug("ramping up: %d -> %d workers (error rate: %.1f%%)",
-						live, live+1, errorRate*100)
+			switch scaleStep(live-retiring, wp.maxWorkers, windowSuccesses, windowFailures) {
+			case 1:
+				if live < wp.maxWorkers {
+					wp.debug("ramping up: %d -> %d workers", live, live+1)
 					spawn()
 				}
+			case -1:
+				wp.debug("ramping down: %d -> %d workers", live-retiring, live-retiring-1)
+				retiring++
+				stop <- struct{}{}
 			}
 		}
 	}
 	return ctx.Err()
 }
 
+// scaleStep returns +1 to add a worker, -1 to remove one, or 0 to hold.
+func scaleStep(workers, maxWorkers int, successes, failures int32) int {
+	total := successes + failures
+	switch {
+	case total == 0:
+		return 0
+	case failures*10 < total && workers < maxWorkers:
+		return 1
+	case failures*4 >= total && workers > 1:
+		return -1
+	}
+	return 0
+}
+
 func (wp *WorkerPool) worker(
 	ctx context.Context,
 	work <-chan workItem,
 	results chan<- EntryBatch,
-	exited chan<- struct{},
+	stop <-chan struct{},
+	exited chan<- bool,
 ) {
-	defer func() { exited <- struct{}{} }()
+	retired := false
+	defer func() { exited <- retired }()
 
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-stop:
+			retired = true
 			return
 		case item, ok := <-work:
 			if !ok {

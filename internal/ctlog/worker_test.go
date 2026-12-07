@@ -510,3 +510,28 @@ func TestFetchRange_ReturnsWithoutWaitingForTick(t *testing.T) {
 		t.Errorf("FetchRange took %v, want under 250ms", elapsed)
 	}
 }
+
+func TestScaleStep(t *testing.T) {
+	tests := []struct {
+		name                string
+		workers, maxWorkers int
+		successes, failures int32
+		want                int
+	}{
+		{"no requests", 1, 4, 0, 0, 0},
+		{"clean window below max", 1, 4, 10, 0, 1},
+		{"clean window at max", 4, 4, 10, 0, 0},
+		{"exactly 10% failing", 1, 4, 9, 1, 0},
+		{"just under 10% failing", 1, 4, 19, 1, 1},
+		{"20% failing", 2, 4, 4, 1, 0},
+		{"exactly 25% failing", 2, 4, 3, 1, -1},
+		{"all failing at one worker", 1, 4, 0, 5, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scaleStep(tt.workers, tt.maxWorkers, tt.successes, tt.failures); got != tt.want {
+				t.Errorf("scaleStep() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
