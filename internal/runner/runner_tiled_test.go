@@ -132,3 +132,24 @@ func TestProbeLog(t *testing.T) {
 		})
 	}
 }
+
+func TestDownloadsWholeLogs(t *testing.T) {
+	tests := []struct {
+		name string
+		opts Options
+		want bool
+	}{
+		{name: "no bounds", opts: Options{Start: -1}, want: true},
+		{name: "count set", opts: Options{Start: -1, Count: 10}, want: false},
+		{name: "from end", opts: Options{Start: -1, FromEnd: true}, want: false},
+		{name: "explicit start zero", opts: Options{Start: 0}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := tt.opts
+			if got := New(&opts).downloadsWholeLogs(); got != tt.want {
+				t.Errorf("downloadsWholeLogs() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

@@ -119,6 +119,10 @@ func (r *Runner) listLogs(ctx context.Context) error {
 	return nil
 }
 
+func (r *Runner) downloadsWholeLogs() bool {
+	return r.opts.Count == 0 && !r.opts.FromEnd && r.opts.Start < 0
+}
+
 func (r *Runner) scrape(ctx context.Context) error {
 	domains, err := r.collectDomains(os.Stdin)
 	if err != nil {
@@ -131,6 +135,9 @@ func (r *Runner) scrape(ctx context.Context) error {
 	}
 	if len(targets) == 0 {
 		return fmt.Errorf("no CT logs to scrape - use -lu <url> to specify a log or omit to auto-discover")
+	}
+	if r.downloadsWholeLogs() {
+		log.Warning("no -n, -from-end or -start: whole logs will be downloaded, use -from-end -n <count> to limit")
 	}
 
 	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields, r.opts.Resume)
