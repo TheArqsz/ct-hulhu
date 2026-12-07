@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -87,6 +88,10 @@ func (c *Client) doRequestWithRetry(ctx context.Context, url string) ([]byte, er
 		if err == nil {
 			return body, nil
 		}
+		var statusErr *StatusError
+		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+			return nil, err
+		}
 		lastErr = err
 	}
 
@@ -111,6 +116,15 @@ func waitForRetryBackoff(ctx context.Context, attempt int) error {
 	}
 }
 
+type StatusError struct {
+	StatusCode int
+	URL        string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("HTTP %d from %s", e.StatusCode, e.URL)
+}
+
 const maxResponseSize = 64 << 20
 
 func (c *Client) doRequest(ctx context.Context, url string) ([]byte, error) {
@@ -127,7 +141,7 @@ func (c *Client) doRequest(ctx context.Context, url string) ([]byte, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
+		return nil, &StatusError{StatusCode: resp.StatusCode, URL: url}
 	}
 
 	return io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
