@@ -1,3 +1,26 @@
+## [1.0.0](https://github.com/TheArqsz/ct-hulhu/compare/v0.1.5...v1.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **runner:** piped input is no longer read implicitly, pass -d - to read domains from stdin.
+
+### Bug Fixes
+
+* **certparser:** ignore common names that are not hostnames ([2b2add6](https://github.com/TheArqsz/ct-hulhu/commit/2b2add6598a61030e978a933766ae06925e48fa4))
+* **certparser:** parse precertificates from extra_data ([7762e53](https://github.com/TheArqsz/ct-hulhu/commit/7762e5361062356c89f8618f4019e482580e21bd))
+* **ctlog:** do not count cancelled requests as dropped ([d626896](https://github.com/TheArqsz/ct-hulhu/commit/d62689673818406d394c42682dbb34eae67fc863))
+* **ctlog:** honor proxy settings ([20b4d1f](https://github.com/TheArqsz/ct-hulhu/commit/20b4d1f97019474b1136e2df448e9f39971eb1c4))
+* **output:** append to the output file when resuming ([4b834ae](https://github.com/TheArqsz/ct-hulhu/commit/4b834aea8c64ce517eb43b1bcaf6f6a0f5ae0b30))
+* **output:** deduplicate json results by log entry ([1487941](https://github.com/TheArqsz/ct-hulhu/commit/1487941c1051f9d315d20c27f1faa53629045804))
+* **output:** print only matching domains when filtering ([0823eb2](https://github.com/TheArqsz/ct-hulhu/commit/0823eb23c982f9c9d58effaa40fb11b407438f00))
+* report entries that fail to parse ([b6d5eb1](https://github.com/TheArqsz/ct-hulhu/commit/b6d5eb19c0d0878bd09cc65df8e84aa13c0253cb))
+* **runner:** fail on unreadable or empty domain file ([aaa7a0a](https://github.com/TheArqsz/ct-hulhu/commit/aaa7a0a70f56872b236e271e3009dc4c8ffc347a))
+* **runner:** read domains from stdin only with -d - ([af94b8a](https://github.com/TheArqsz/ct-hulhu/commit/af94b8a21e29255ac6363ba28b9fda77f1ed1a7e))
+* **runner:** reject empty target and log URL values ([b27c651](https://github.com/TheArqsz/ct-hulhu/commit/b27c651569cfaedcc1c6d3a4f3d2a9d384e9a1a3))
+* **runner:** save only contiguous resume progress ([5beb798](https://github.com/TheArqsz/ct-hulhu/commit/5beb79813c0a30dda62f16a5c8639c19eebbb3ea))
+* **runner:** write resume state atomically ([d614f7d](https://github.com/TheArqsz/ct-hulhu/commit/d614f7dd2ebc5de807193c699f766853da42a7e8))
+
 ## [0.1.5](https://github.com/TheArqsz/ct-hulhu/compare/v0.1.4...v0.1.5) (2026-02-24)
 
 
