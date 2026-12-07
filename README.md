@@ -78,7 +78,7 @@ ct-hulhu -m -d example.com -pi 5 -silent
 ct-hulhu -m -d example.com -silent | httpx -silent | nuclei -t cves/
 ```
 
-Monitor starts at the current tree position (no history replay) and polls `get-sth` for tree size changes. When new entries appear, only the delta is fetched and processed.
+Monitor starts at the current tree position (no history replay) and polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed.
 
 ### Pipeline integration
 
@@ -167,14 +167,14 @@ Tiled logs serve the same data as static files, fetched with plain GET requests:
 - **`checkpoint`** - Text file with the origin, the tree size on line 2 and the root hash on line 3. Signatures are not checked.
 - **`tile/data/<N>`** - Entries `N*256` to `N*256+255`, concatenated. The last tile of a tree is partial when the size is not a multiple of 256. It is served as `tile/data/<N>.p/<W>`, where `W` is the number of entries in it. If a partial tile is not available, the full tile is fetched instead.
 
-Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs return, so the certificate parser is shared.
+Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs return, so the certificate parser is shared. The `-bs` flag does not apply to tiled logs, which are read one 256-entry tile per request.
 
 ### Scraping pipeline
 
-1. Query `get-sth` to get the tree size
+1. Query `get-sth` (RFC 6962) or `checkpoint` (tiled) to get the tree size
 2. Generate batch ranges based on `-start`, `-n`, `-from-end`
 3. Adaptive worker pool fetches batches concurrently (starts with 1 worker, ramps up based on error rate)
-4. Each entry's `leaf_input` is decoded from base64 and parsed as a MerkleTreeLeaf. X.509 certificates are read from `leaf_input`, precertificates from `extra_data`
+4. RFC 6962 entries are returned as base64 `leaf_input` and `extra_data`. Tiled entries are read from data tiles and converted to the same layout. Each entry is parsed as a MerkleTreeLeaf. X.509 certificates are read from `leaf_input`, precertificates from `extra_data`
 5. **Fast-path filtering**: if `-d` is set, raw DER bytes are scanned for the target domain string *before* full X.509 parsing. Domain names appear as ASCII in DER-encoded certs (per [RFC 5280 encoding rules](https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.6)), so this is a cheap pre-filter that avoids expensive ASN.1 parsing on non-matching entries.
 6. Full [X.509](https://datatracker.ietf.org/doc/html/rfc5280) parse extracts Subject CN, DNS SANs, IP SANs, email SANs, issuer, serial, validity
 7. Domain matching supports exact, subdomain (`.example.com` matches `sub.example.com`) and wildcard certs (`*.example.com`)
@@ -186,7 +186,7 @@ The worker pool starts with 1 goroutine and ramps up every `500ms` if the error 
 
 ### Monitor mode
 
-Polls `get-sth` at a configurable interval. When the tree size grows, fetches only the new entries (the delta between old and new tree size). Deduplication persists across the entire monitoring session.
+Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches only the new entries (the delta between old and new tree size). Deduplication persists across the entire monitoring session.
 
 ## Output formats
 
