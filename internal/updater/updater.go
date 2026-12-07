@@ -261,10 +261,10 @@ func downloadBinary(ctx context.Context, version string) error {
 	}
 
 	tmpPath := execPath + ".tmp"
+	defer func() { _ = os.Remove(tmpPath) }()
 	if err := os.WriteFile(tmpPath, binaryData, 0o755); err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(tmpPath) }()
 
 	return os.Rename(tmpPath, execPath)
 }
