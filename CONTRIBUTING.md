@@ -74,7 +74,7 @@ No manual tagging needed. Just write conventional commit messages and merge.
 For local testing against a real CT log:
 
 ```bash
-# Small test: grab 100 entries from the end of a Google log
+# Small test: grab 100 entries from the end of a Cloudflare log
 go run ./cmd/ct-hulhu/ -lu https://ct.cloudflare.com/logs/nimbus2027/ -from-end -n 100 -v
 
 # With domain filter
