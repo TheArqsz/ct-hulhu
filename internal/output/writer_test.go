@@ -517,3 +517,76 @@ func TestWriter_KeepsFirstSyncError(t *testing.T) {
 		}
 	}
 }
+
+func TestWriter_AppendFinishesPartialLine(t *testing.T) {
+	for _, tc := range []struct{ name, existing, want string }{
+		{"partial line", "cut.example.o", "cut.example.o\nexample.com\n"},
+		{"complete line", "old.example.org\n", "old.example.org\nexample.com\n"},
+		{"empty file", "", "example.com\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "out.txt")
+			if err := os.WriteFile(path, []byte(tc.existing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			stdout := captureStdout(t, func() {
+				w, err := NewWriter(path, false, "domains", true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.WriteResult(testResult([]string{"example.com"}))
+				if err := w.Close(); err != nil {
+					t.Fatal(err)
+				}
+			})
+
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tc.want {
+				t.Errorf("file = %q, want %q", data, tc.want)
+			}
+			if stdout != "example.com\n" {
+				t.Errorf("stdout = %q, want only the result", stdout)
+			}
+		})
+	}
+}
+
+func TestWriter_AppendToDevice(t *testing.T) {
+	w, err := NewWriter(os.DevNull, false, "domains", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteResult(testResult([]string{"example.com"}))
+	if err := w.Sync(); err != nil {
+		t.Errorf("Sync() = %v, want nil", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Errorf("Close() = %v, want nil", err)
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+
+	f, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	old := os.Stdout
+	os.Stdout = f
+	defer func() { os.Stdout = old }()
+
+	fn()
+
+	b, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
