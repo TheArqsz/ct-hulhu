@@ -1,3 +1,12 @@
+## [1.1.10](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.9...v1.1.10) (2026-12-08)
+
+
+### Bug Fixes
+
+* **certparser:** list certificate names in a stable order ([6183ce6](https://github.com/TheArqsz/ct-hulhu/commit/6183ce6df7a29963f3a64692910f5b3c211040de))
+* **runner:** do not split a character when truncating ([76bbdce](https://github.com/TheArqsz/ct-hulhu/commit/76bbdce3ddef5d78ad6225494874160f240df452))
+* **runner:** honour the NO_COLOR environment variable ([45576be](https://github.com/TheArqsz/ct-hulhu/commit/45576be0463c1408806644bd05f1ca9e4027ff2c))
+
 ## [1.1.9](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.8...v1.1.9) (2026-12-08)
 
 
