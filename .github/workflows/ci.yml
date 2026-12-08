@@ -51,5 +51,9 @@ jobs:
           go-version-file: go.mod
       - name: Build
         run: go build ./cmd/ct-hulhu/
+      - name: Cross-compile
+        run: |
+          GOOS=windows go build ./...
+          GOOS=darwin go build ./...
       - name: Test
         run: go test -race ./...
