@@ -715,3 +715,17 @@ func TestCollectDomains_RejectsEmptyAfterNormalization(t *testing.T) {
 		t.Fatalf("expected error naming the input, got %v", err)
 	}
 }
+
+func TestConfigureLoggerNoColorEnv(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	configureLogger(false, false, false)
+	if !log.noColor {
+		t.Error("NO_COLOR set, want colour disabled")
+	}
+
+	t.Setenv("NO_COLOR", "")
+	configureLogger(false, false, false)
+	if log.noColor {
+		t.Error("NO_COLOR empty, want colour enabled")
+	}
+}

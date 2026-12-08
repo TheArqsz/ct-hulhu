@@ -24,7 +24,7 @@ var log = &logger{}
 func configureLogger(silent, verbose, noColor bool) {
 	log.silent = silent
 	log.verbose = verbose
-	log.noColor = noColor
+	log.noColor = noColor || os.Getenv("NO_COLOR") != ""
 }
 
 func (l *logger) Info(format string, args ...any) {

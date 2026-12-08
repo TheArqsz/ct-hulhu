@@ -156,7 +156,7 @@ OUTPUT:
   -f,  -fields string         output fields: domains/ips/emails/certs/all (default: domains)
   -s,  -silent                only output results (no banner, no progress)
   -v,  -verbose               verbose/debug output
-  -nc, -no-color              disable color output
+  -nc, -no-color              disable color output (also NO_COLOR)
 
 UPDATE:
   -up, -update                update ct-hulhu to latest version

@@ -253,7 +253,7 @@ func printFlags() {
 	fmt.Fprintf(w, "  -f, -fields string          output fields: domains/ips/emails/certs/all (default: domains)\n")
 	fmt.Fprintf(w, "  -s, -silent                 only output results (no banner, no progress)\n")
 	fmt.Fprintf(w, "  -v, -verbose                verbose/debug output\n")
-	fmt.Fprintf(w, "  -nc, -no-color              disable color output\n")
+	fmt.Fprintf(w, "  -nc, -no-color              disable color output (also NO_COLOR)\n")
 
 	fmt.Fprintf(w, "\nUPDATE:\n")
 	fmt.Fprintf(w, "  -up, -update                update ct-hulhu to latest version\n")
