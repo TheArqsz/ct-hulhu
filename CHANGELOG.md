@@ -1,3 +1,10 @@
+## [1.1.9](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.8...v1.1.9) (2026-12-08)
+
+
+### Bug Fixes
+
+* **updater:** replace the running binary on Windows ([70ba3bc](https://github.com/TheArqsz/ct-hulhu/commit/70ba3bc1b0de08b076ef6831119ff70c1f3f57db))
+
 ## [1.1.8](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.7...v1.1.8) (2026-12-07)
 
 
