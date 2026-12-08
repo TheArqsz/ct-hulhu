@@ -14,6 +14,8 @@ on:
       - "Makefile"
       - ".golangci.yml"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - ".goreleaser.yaml"
   pull_request:
     paths:
       - "**.go"
@@ -22,6 +24,8 @@ on:
       - "Makefile"
       - ".golangci.yml"
       - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - ".goreleaser.yaml"
   workflow_dispatch:
 
 jobs:
@@ -40,6 +44,11 @@ jobs:
         run: go mod tidy -diff
       - name: Vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: Check release config
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: check
 
   build:
     runs-on: ubuntu-latest
