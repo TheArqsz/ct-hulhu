@@ -7,7 +7,6 @@ import (
 
 const (
 	colorReset  = "\033[0m"
-	colorRed    = "\033[31m"
 	colorGreen  = "\033[32m"
 	colorYellow = "\033[33m"
 	colorBlue   = "\033[34m"
@@ -50,20 +49,6 @@ func (l *logger) Warning(format string, args ...any) {
 	} else {
 		fmt.Fprintf(os.Stderr, "%s[WRN]%s %s\n", colorYellow, colorReset, msg)
 	}
-}
-
-func (l *logger) Error(format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
-	if l.noColor {
-		fmt.Fprintf(os.Stderr, "[ERR] %s\n", msg)
-	} else {
-		fmt.Fprintf(os.Stderr, "%s[ERR]%s %s\n", colorRed, colorReset, msg)
-	}
-}
-
-func (l *logger) Fatal(format string, args ...any) {
-	l.Error(format, args...)
-	os.Exit(1)
 }
 
 func (l *logger) Debug(format string, args ...any) {
