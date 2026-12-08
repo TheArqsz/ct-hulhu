@@ -49,6 +49,12 @@ sha256sum --ignore-missing -c checksums.txt
 
 On macOS, use `shasum -a 256 --ignore-missing -c checksums.txt` instead. Releases from v1.1.1 on are signed; older releases have no signature file.
 
+Releases after v1.1.10 also have a GitHub build attestation. As an alternative to the steps above, you can check a downloaded archive with the [GitHub CLI](https://cli.github.com/), for example:
+
+```bash
+gh attestation verify ct-hulhu_<version>_linux_amd64.tar.gz -R TheArqsz/ct-hulhu
+```
+
 ## Usage
 
 ### List available CT logs
