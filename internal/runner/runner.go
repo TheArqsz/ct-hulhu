@@ -890,13 +890,16 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 func (r *Runner) stateFilePath(logURL string) string {
-	safe := strings.NewReplacer(
+	return filepath.Join(r.opts.StateDir, stateFileName(logURL)+".state.json")
+}
+
+func stateFileName(logURL string) string {
+	return strings.NewReplacer(
 		"https://", "",
 		"http://", "",
 		"/", "_",
 		":", "_",
 	).Replace(logURL)
-	return filepath.Join(r.opts.StateDir, safe+".state.json")
 }
 
 func readLinesFromFile(path string) ([]string, error) {
