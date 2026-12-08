@@ -106,10 +106,10 @@ func TestCalculateRange(t *testing.T) {
 }
 
 func TestStateFilePath(t *testing.T) {
-	r := &Runner{opts: &Options{StateDir: "/tmp/ct-hulhu"}}
+	r := &Runner{opts: &Options{StateDir: filepath.Join("tmp", "ct-hulhu")}}
 
 	path := r.stateFilePath("https://ct.googleapis.com/logs/us1/argon2025h1/")
-	want := "/tmp/ct-hulhu/ct.googleapis.com_logs_us1_argon2025h1_.state.json"
+	want := filepath.Join("tmp", "ct-hulhu", "ct.googleapis.com_logs_us1_argon2025h1_.state.json")
 	if path != want {
 		t.Errorf("stateFilePath() = %q, want %q", path, want)
 	}
@@ -675,6 +675,7 @@ func TestSaveProgress_FailureWarnsAndLeavesNoTempFile(t *testing.T) {
 	t.Cleanup(func() {
 		os.Stderr = origStderr
 		configureLogger(true, false, true)
+		_ = stderr.Close()
 	})
 
 	r.saveProgress(logURL, 100, 50, 51)
