@@ -3,6 +3,11 @@ package runner
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -111,7 +116,7 @@ func TestMonitorLogs_WriteErrorStopsAllLogs(t *testing.T) {
 	}
 	defer writer.Close()
 
-	r := New(&Options{Timeout: 5, BatchSize: 10, Workers: 4, Output: fullDevice})
+	r := New(&Options{Timeout: 5, BatchSize: 10, Workers: 4, Output: fullDevice, StateDir: t.TempDir()})
 	target := logTarget{url: srv.srv.URL}
 	logs := []monitorLog{
 		{source: r.newSource(target), target: target},
@@ -125,5 +130,154 @@ func TestMonitorLogs_WriteErrorStopsAllLogs(t *testing.T) {
 	err = awaitMonitor(t, done)
 	if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "writing output") {
 		t.Errorf("monitorLogs() = %v, want a writing output error wrapping ENOSPC", err)
+	}
+}
+
+func monitorFixture(t *testing.T, resume bool, treeSize int64) (*Runner, logTarget, *fakeCTLog) {
+	t.Helper()
+	configureLogger(true, false, true)
+	srv := newFakeCTLog(t, treeSize, okStatus)
+	r := New(&Options{Timeout: 5, BatchSize: 10, Workers: 1, Resume: resume,
+		StateDir: filepath.Join(t.TempDir(), "state")})
+	return r, logTarget{url: srv.srv.URL}, srv
+}
+
+func TestInitMonitorLogs_StartPosition(t *testing.T) {
+	for name, tc := range map[string]struct {
+		resume bool
+		saved  bool
+		want   int64
+	}{
+		"resume without state":  {resume: true, want: 40},
+		"resume with state":     {resume: true, saved: true, want: 15},
+		"no resume, with state": {saved: true, want: 40},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, target, _ := monitorFixture(t, tc.resume, 40)
+			if tc.saved {
+				if err := r.saveMonitorState(monitorState{LogURL: target.url, Position: 15}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			logs, err := r.initMonitorLogs(t.Context(), []logTarget{target})
+			if err != nil || len(logs) != 1 || logs[0].treeSize != tc.want {
+				t.Fatalf("init = (%+v, %v), want position %d", logs, err, tc.want)
+			}
+			got, err := r.loadMonitorState(target.url)
+			if err != nil || got == nil || got.Position != tc.want {
+				t.Errorf("saved state = (%+v, %v), want position %d", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestInitMonitorLogs_DamagedState(t *testing.T) {
+	for _, resume := range []bool{true, false} {
+		r, target, _ := monitorFixture(t, resume, 40)
+		if err := os.MkdirAll(r.opts.StateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(r.monitorStatePath(target.url), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := r.initMonitorLogs(t.Context(), []logTarget{target})
+		if (err != nil) != resume {
+			t.Errorf("resume=%v: err = %v", resume, err)
+		}
+	}
+}
+
+func TestInitMonitorLogs_UnreachableLogWithStateIsKept(t *testing.T) {
+	r, target, srv := monitorFixture(t, true, 40)
+	srv.srv.Close()
+	if err := r.saveMonitorState(monitorState{LogURL: target.url, Position: 15}); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := r.initMonitorLogs(t.Context(), []logTarget{target})
+	if err != nil || len(logs) != 1 || logs[0].treeSize != 15 {
+		t.Fatalf("init = (%+v, %v), want the log at 15", logs, err)
+	}
+}
+
+func TestInitMonitorLogs_ResumesGaps(t *testing.T) {
+	r, target, _ := monitorFixture(t, true, 40)
+	gaps := []ctlog.Range{{Start: 3, End: 7}}
+	if err := r.saveMonitorState(monitorState{LogURL: target.url, Position: 15, Gaps: gaps}); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := r.initMonitorLogs(t.Context(), []logTarget{target})
+	if err != nil || len(logs) != 1 || !slices.Equal(logs[0].gaps, gaps) {
+		t.Fatalf("init = (%+v, %v), want gaps %v", logs, err, gaps)
+	}
+}
+
+func TestInitMonitorLogs_DeduplicatesTrailingSlash(t *testing.T) {
+	r, target, _ := monitorFixture(t, false, 40)
+	logs, err := r.initMonitorLogs(t.Context(), []logTarget{target, {url: target.url + "/"}})
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("init = (%+v, %v), want one log", logs, err)
+	}
+}
+
+func TestInitMonitorLogs_SavesTiled(t *testing.T) {
+	r, _ := pollRunner(t)
+	r.opts.Timeout = 5
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("log.example.com/2027h1\n5\nhash\n\n"))
+	}))
+	defer srv.Close()
+
+	if _, err := r.initMonitorLogs(t.Context(), []logTarget{{url: srv.URL, tiled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.loadMonitorState(srv.URL)
+	if err != nil || got == nil || !got.Tiled {
+		t.Errorf("saved state = (%+v, %v), want tiled", got, err)
+	}
+}
+
+func TestMonitorLogs_CancelKeepsLastCompletedStep(t *testing.T) {
+	r, writer := pollRunner(t)
+	r.step = 10
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &pollSource{treeSize: 40}
+	src.fail = func(start, _ int64) error {
+		if start == 20 {
+			cancel()
+			return context.Canceled
+		}
+		return nil
+	}
+	target := logTarget{url: "https://log.example/", tiled: true}
+
+	err := r.monitorLogs(ctx, []monitorLog{{source: src, target: target}},
+		certparser.New(nil), writer, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.loadMonitorState(target.url)
+	if err != nil || got == nil || got.Position != 20 || !got.Tiled {
+		t.Errorf("saved state = (%+v, %v), want tiled at 20", got, err)
+	}
+}
+
+func TestMonitorLogs_SaveFailure(t *testing.T) {
+	for _, resume := range []bool{true, false} {
+		r, writer := pollRunner(t)
+		notADir := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.opts.StateDir, r.opts.Resume = notADir, resume
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		err := r.monitorLogs(ctx, []monitorLog{{source: &pollSource{treeSize: 10},
+			target: logTarget{url: "https://log.example/"}}}, certparser.New(nil), writer, time.Millisecond)
+
+		if (err != nil) != resume {
+			t.Errorf("resume=%v: err = %v", resume, err)
+		}
 	}
 }

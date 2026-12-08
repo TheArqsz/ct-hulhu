@@ -131,8 +131,8 @@ func ParseOptions() *Options {
 	flag.BoolVar(&opts.DisableUpdateCheck, "duc", false, "disable automatic update check")
 	flag.BoolVar(&opts.DisableUpdateCheck, "disable-update-check", false, "disable automatic update check")
 
-	flag.BoolVar(&opts.Resume, "resume", false, "resume from last saved position")
-	flag.StringVar(&opts.StateDir, "state-dir", defaultStateDir(), "directory for state files")
+	flag.BoolVar(&opts.Resume, "resume", false, "resume a scrape or monitor from its last saved position")
+	flag.StringVar(&opts.StateDir, "state-dir", defaultStateDir(), "directory for state files, use a separate one for each monitor")
 
 	flag.Usage = func() {
 		showBanner()
@@ -148,6 +148,7 @@ func ParseOptions() *Options {
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -m -d example.com -lu <log-url>         	# Monitor log for new certs\n")
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -m -d example.com -pi 5 -silent         	# Monitor, poll every 5s\n")
 		fmt.Fprintf(os.Stderr, "  ct-hulhu -lu <log-url> -d example.com -resume    	# Resume interrupted scrape\n")
+		fmt.Fprintf(os.Stderr, "  ct-hulhu -m -d example.com -resume               	# Monitor, catch up since the last run\n")
 		printFlags()
 	}
 
@@ -260,6 +261,6 @@ func printFlags() {
 	fmt.Fprintf(w, "  -duc, -disable-update-check disable automatic update check\n")
 
 	fmt.Fprintf(w, "\nSTATE:\n")
-	fmt.Fprintf(w, "  -resume                     resume from last saved position\n")
-	fmt.Fprintf(w, "  -state-dir string           state file directory (default: ~/.ct-hulhu)\n")
+	fmt.Fprintf(w, "  -resume                     resume a scrape or monitor from its last saved position\n")
+	fmt.Fprintf(w, "  -state-dir string           state file directory, use a separate one for each monitor (default: ~/.ct-hulhu)\n")
 }

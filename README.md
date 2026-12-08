@@ -101,7 +101,21 @@ ct-hulhu -m -d example.com -pi 5 -silent
 ct-hulhu -m -d example.com -silent | httpx -silent | nuclei -t cves/
 ```
 
-Monitor starts at the current tree position (no history replay) and polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed. Entries it could not fetch are kept in memory and tried again on each later poll, so they are lost if monitor stops. Each log is polled on its own schedule and gets up to `-w` workers, so a slow log does not hold up the others.
+By default monitor starts at the current tree position (no history replay). It polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed. Entries it could not fetch are saved and retried, at most 100,000 per log per poll interval. Each log is polled on its own schedule and gets up to `-w` workers, so a slow log does not hold up the others.
+
+Every `-m` run saves its position for each log in `-state-dir`. With `-resume` it carries on from there and catches up on everything logged since:
+
+```bash
+ct-hulhu -m -d example.com -resume -o domains.txt
+```
+
+- A log with no saved position starts at the current tree position.
+- Without `-resume` the saved position is replaced, with a warning if entries are skipped.
+- Results can repeat after a restart.
+- Two monitors need separate `-state-dir` values.
+- Piped output counts as done once it is handed to the pipe, even if the next program has not processed it.
+- Changing the domains does not search old entries again.
+- The `-o` file is appended to with `-resume` and overwritten without it.
 
 ### Pipeline integration
 
@@ -128,7 +142,7 @@ ct-hulhu -lu <log-url> -d example.com -resume
 # Ctrl+C anytime, run the same command again to continue
 ```
 
-State is saved to `~/.ct-hulhu/` per log URL. With `-resume`, the `-o` file is appended to instead of overwritten.
+State is saved to `~/.ct-hulhu/` per log URL. With `-resume`, the `-o` file is appended to instead of overwritten. For monitor mode, see [Monitor mode](#monitor-mode).
 
 ## Flags
 
@@ -170,8 +184,8 @@ UPDATE:
   -duc, -disable-update-check disable automatic update check
 
 STATE:
-       -resume                resume from last saved position
-       -state-dir string      state file directory (default: ~/.ct-hulhu)
+       -resume                resume a scrape or monitor from its last saved position
+       -state-dir string      state file directory, use a separate one for each monitor (default: ~/.ct-hulhu)
 ```
 
 ## How it works
@@ -215,7 +229,7 @@ The worker pool starts with 1 goroutine. Every `500ms` it adds one, up to `-w`, 
 
 ### Monitor mode
 
-Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches the new entries (the delta between old and new tree size). Every poll also retries entries that failed earlier. Deduplication persists across the entire monitoring session.
+Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches the new entries (the delta between old and new tree size). A large backlog is fetched in steps of up to 100,000 entries, and the position is saved after each step. Entries that failed earlier are retried, at most one step per poll interval. Deduplication persists across the entire monitoring session, but not across restarts.
 
 ## Output formats
 

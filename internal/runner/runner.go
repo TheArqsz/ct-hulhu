@@ -462,45 +462,116 @@ func (r *Runner) monitor(ctx context.Context) error {
 
 	pollInterval := time.Duration(r.opts.PollInterval) * time.Second
 
-	var mu sync.Mutex
-	var logs []monitorLog
-	var initWg sync.WaitGroup
-	seen := make(map[string]bool)
-	for _, target := range targets {
-		if seen[target.url] {
-			continue
-		}
-		seen[target.url] = true
-		initWg.Add(1)
-		go func(target logTarget) {
-			defer initWg.Done()
-			source := r.newSource(target)
-			treeSize, err := source.TreeSize(ctx)
-			if err != nil {
-				log.Warning("skipping %s: %v", target.url, err)
-				return
-			}
-			mu.Lock()
-			logs = append(logs, monitorLog{source: source, target: target, treeSize: treeSize})
-			mu.Unlock()
-			log.Debug("[%s] starting at tree size %d", truncate(target.url, 50), treeSize)
-		}(target)
+	logs, err := r.initMonitorLogs(ctx, targets)
+	if err != nil {
+		return err
 	}
-	initWg.Wait()
 
 	if len(logs) == 0 {
 		return fmt.Errorf("could not connect to any CT logs")
 	}
 
-	log.Info("connected to %d log(s), polling every %vs (Ctrl+C to stop)", len(logs), r.opts.PollInterval)
+	log.Info("monitoring %d log(s), polling every %vs (Ctrl+C to stop)", len(logs), r.opts.PollInterval)
 
 	return r.monitorLogs(ctx, logs, parser, writer, pollInterval)
 }
 
 type monitorLog struct {
-	source   ctlog.Source
-	target   logTarget
-	treeSize int64
+	source     ctlog.Source
+	target     logTarget
+	treeSize   int64
+	gaps       []ctlog.Range
+	saveWarned bool
+}
+
+// initMonitorLogs picks where to start each log: its saved state with -resume,
+// otherwise its current tree size. A log that needs its tree size and cannot be
+// reached is left out.
+func (r *Runner) initMonitorLogs(ctx context.Context, targets []logTarget) ([]monitorLog, error) {
+	seen := make(map[string]bool)
+	var unique []logTarget
+	for _, target := range targets {
+		if key := strings.TrimSuffix(target.url, "/"); !seen[key] {
+			seen[key] = true
+			unique = append(unique, target)
+		}
+	}
+
+	found := make([]*monitorLog, len(unique))
+	errs := make([]error, len(unique))
+	var wg sync.WaitGroup
+	for i, target := range unique {
+		wg.Go(func() {
+			found[i], errs[i] = r.initMonitorLog(ctx, target)
+		})
+	}
+	wg.Wait()
+
+	var logs []monitorLog
+	for i, l := range found {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		if l != nil {
+			logs = append(logs, *l)
+		}
+	}
+	return logs, nil
+}
+
+// initMonitorLog returns nil and no error for a log that is skipped.
+func (r *Runner) initMonitorLog(ctx context.Context, target logTarget) (*monitorLog, error) {
+	saved, loadErr := r.loadMonitorState(target.url)
+	if loadErr != nil && r.opts.Resume {
+		return nil, loadErr
+	}
+	l := &monitorLog{source: r.newSource(target), target: target}
+	if r.opts.Resume && saved != nil {
+		l.treeSize, l.gaps = saved.Position, saved.Gaps
+		log.Debug("[%s] resuming at position %d", truncate(target.url, 50), l.treeSize)
+		return l, nil
+	}
+
+	treeSize, err := l.source.TreeSize(ctx)
+	if err != nil {
+		log.Warning("skipping %s: %v", target.url, err)
+		return nil, nil
+	}
+	l.treeSize = treeSize
+	log.Debug("[%s] starting at tree size %d", truncate(target.url, 50), treeSize)
+
+	switch {
+	case loadErr != nil:
+		log.Warning("replacing saved state: %v", loadErr)
+	case saved != nil:
+		if n := max(treeSize-saved.Position, 0) + countEntries(saved.Gaps); n > 0 {
+			log.Warning("[%s] skipping %d entries not fetched by an earlier run, -resume would have fetched them",
+				target.url, n)
+		}
+	}
+	if err := r.saveMonitorPos(l, l.treeSize, nil); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+// saveMonitorPos fails only with -resume. Otherwise it warns once per log.
+func (r *Runner) saveMonitorPos(l *monitorLog, pos int64, gaps []ctlog.Range) error {
+	err := r.saveMonitorState(monitorState{
+		LogURL:   l.target.url,
+		Tiled:    l.target.tiled,
+		Position: pos,
+		Gaps:     gaps,
+	})
+	switch {
+	case err == nil:
+	case r.opts.Resume:
+		return fmt.Errorf("saving monitor state: %w", err)
+	case !l.saveWarned:
+		l.saveWarned = true
+		log.Warning("[%s] cannot save monitor state: %v", l.target.url, err)
+	}
+	return nil
 }
 
 // monitorLogs polls each log on its own schedule until ctx is done. A write
@@ -532,7 +603,7 @@ func (r *Runner) monitorLogs(ctx context.Context, logs []monitorLog, parser *cer
 		unrecovered += n
 	}
 	if unrecovered > 0 {
-		log.Warning("monitor stopped with %d failed entries not recovered", unrecovered)
+		log.Warning("monitor stopped with %d failed entries not recovered, -resume retries those that were saved", unrecovered)
 	}
 	if err := writer.Close(); err != nil {
 		return fmt.Errorf("closing output: %w", err)
@@ -548,12 +619,21 @@ func (r *Runner) followLog(ctx context.Context, l monitorLog, parser *certparser
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	p, retry := monitorPos{pos: l.treeSize}, true
+	p, retry := monitorPos{pos: l.treeSize, gaps: l.gaps}, true
 	for {
+		prev := p
 		var again bool
 		p, again = r.pollLog(ctx, l.source, l.target, p, retry, parser, writer)
 		if err := writer.Flush(); err != nil {
 			return countEntries(p.gaps), fmt.Errorf("writing output: %w", err)
+		}
+		if p.pos != prev.pos || !slices.Equal(p.gaps, prev.gaps) {
+			if err := writer.Sync(); err != nil {
+				return countEntries(p.gaps), fmt.Errorf("writing output: %w", err)
+			}
+			if err := r.saveMonitorPos(&l, p.pos, p.gaps); err != nil {
+				return countEntries(p.gaps), err
+			}
 		}
 		if again && ctx.Err() == nil {
 			select {
