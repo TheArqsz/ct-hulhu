@@ -1,6 +1,9 @@
 package output
 
-import "testing"
+import (
+	"testing"
+	"unicode/utf8"
+)
 
 func TestSanitize(t *testing.T) {
 	tests := []struct {
@@ -48,4 +51,21 @@ func TestSanitize(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzSanitize(f *testing.F) {
+	for _, s := range []string{"example.com", "\x1b[31mred\x1b[0m", "\x1b]0;title\x07example.com", "a‮b", "a\xffb", "münchen.de"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		got := Sanitize(s)
+		if !utf8.ValidString(got) {
+			t.Fatalf("Sanitize(%q) = %q is not valid UTF-8", s, got)
+		}
+		for _, r := range got {
+			if isUnsafeRune(r) {
+				t.Fatalf("Sanitize(%q) = %q contains unsafe rune %U", s, got, r)
+			}
+		}
+	})
 }
