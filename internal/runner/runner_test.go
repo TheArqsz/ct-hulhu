@@ -128,6 +128,8 @@ func TestTruncate(t *testing.T) {
 		{"abc", 1, "a"},
 		{"abc", 0, ""},
 		{"abc", 2, "ab"},
+		{"zażółć", 7, "zaż.."},
+		{"żółw", 1, ""},
 	}
 
 	for _, tt := range tests {
