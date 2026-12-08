@@ -30,7 +30,8 @@ type WorkerPool struct {
 
 // Range is a half-open span of entry indices [Start, End).
 type Range struct {
-	Start, End int64
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
 }
 
 func NewWorkerPool(source Source, batchSize, maxWorkers int) *WorkerPool {
