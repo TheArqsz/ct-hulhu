@@ -44,6 +44,12 @@ func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput boo
 		if err != nil {
 			return nil, fmt.Errorf("creating output file: %w", err)
 		}
+		if appendOutput {
+			if err := finishLine(f, outputPath); err != nil {
+				_ = f.Close()
+				return nil, fmt.Errorf("appending to output file: %w", err)
+			}
+		}
 		w.bw = bufio.NewWriter(io.MultiWriter(f, os.Stdout))
 		w.file = f
 	} else {
@@ -51,6 +57,30 @@ func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput boo
 	}
 
 	return w, nil
+}
+
+// finishLine ends a line cut off by a crash. Only regular files are read, as
+// opening a FIFO could block, and an unreadable file is appended to as it is.
+func finishLine(f *os.File, path string) error {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil
+	}
+	r, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = r.Close() }()
+
+	last := make([]byte, 1)
+	if _, err := r.ReadAt(last, info.Size()-1); err != nil {
+		return err
+	}
+	if last[0] == '\n' {
+		return nil
+	}
+	_, err = f.WriteString("\n")
+	return err
 }
 
 func (w *Writer) WriteResult(result *ctlog.CertResult) {
