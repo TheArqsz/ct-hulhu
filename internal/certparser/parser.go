@@ -2,6 +2,8 @@ package certparser
 
 import (
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -250,11 +252,36 @@ func (p *Parser) parsePrecertEntry(data, extra []byte, timestamp time.Time) (*ct
 		return nil, fmt.Errorf("parsing precertificate: %w", err)
 	}
 
+	if issuer, err := parseTBSIssuer(data[35 : 35+tbsLen]); err == nil {
+		cert.Issuer = issuer
+	}
+
 	return &ctlog.CertInfo{
 		Cert:      cert,
 		IsPrecert: true,
 		Timestamp: timestamp,
 	}, nil
+}
+
+type tbsCertificateHead struct {
+	Version            int `asn1:"optional,explicit,default:0,tag:0"`
+	SerialNumber       asn1.RawValue
+	SignatureAlgorithm asn1.RawValue
+	Issuer             asn1.RawValue
+}
+
+func parseTBSIssuer(tbs []byte) (pkix.Name, error) {
+	var head tbsCertificateHead
+	if _, err := asn1.Unmarshal(tbs, &head); err != nil {
+		return pkix.Name{}, err
+	}
+	var rdns pkix.RDNSequence
+	if _, err := asn1.Unmarshal(head.Issuer.FullBytes, &rdns); err != nil {
+		return pkix.Name{}, err
+	}
+	var name pkix.Name
+	name.FillFromRDNSequence(&rdns)
+	return name, nil
 }
 
 func (p *Parser) buildResult(info *ctlog.CertInfo, logURL string) *ctlog.CertResult {

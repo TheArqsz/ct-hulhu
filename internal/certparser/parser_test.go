@@ -165,13 +165,17 @@ func makePrecertLeaf(t *testing.T, certDER []byte) (leaf, extra []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return makePrecertLeafTBS(certDER, cert.RawTBSCertificate)
+}
+
+func makePrecertLeafTBS(certDER, tbs []byte) (leaf, extra []byte) {
 	var buf []byte
 	buf = append(buf, 0, 0)
 	buf = binary.BigEndian.AppendUint64(buf, uint64(precertTimestamp.UnixMilli()))
 	buf = binary.BigEndian.AppendUint16(buf, 1)
 	buf = append(buf, make([]byte, 32)...)
-	buf = appendUint24(buf, len(cert.RawTBSCertificate))
-	buf = append(buf, cert.RawTBSCertificate...)
+	buf = appendUint24(buf, len(tbs))
+	buf = append(buf, tbs...)
 	buf = append(buf, 0, 0)
 
 	var ed []byte
@@ -315,6 +319,59 @@ func TestParseEntry_Precert(t *testing.T) {
 	if !result.Timestamp.Equal(precertTimestamp) {
 		t.Errorf("Timestamp = %v, want %v", result.Timestamp, precertTimestamp)
 	}
+}
+
+func makeTBSIssuedBy(t *testing.T, issuer pkix.Name) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: issuer, NotBefore: precertTimestamp, NotAfter: precertTimestamp}
+	child := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "leaf.example.com"}, NotBefore: precertTimestamp, NotAfter: precertTimestamp}
+	der, err := x509.CreateCertificate(rand.Reader, child, parent, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert.RawTBSCertificate
+}
+
+func TestParseEntry_PrecertLeafIssuer(t *testing.T) {
+	der := makeTestCert(t, "precert.example.com", []string{"precert.example.com"}, nil, nil, poisonExtension)
+	precert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if precert.Issuer.CommonName == "Real CA" {
+		t.Fatal("test setup: precertificate issuer must differ from leaf TBS issuer")
+	}
+
+	t.Run("leaf TBS issuer wins", func(t *testing.T) {
+		tbs := makeTBSIssuedBy(t, pkix.Name{CommonName: "Real CA", Organization: []string{"Real Org"}})
+		leaf, extra := makePrecertLeafTBS(der, tbs)
+		result, err := New(nil).ParseEntry(ctlog.RawEntry{LeafInput: leaf, ExtraData: extra}, 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Issuer != "Real CA" {
+			t.Errorf("Issuer = %q, want %q", result.Issuer, "Real CA")
+		}
+	})
+
+	t.Run("unparseable leaf TBS keeps precertificate issuer", func(t *testing.T) {
+		leaf, extra := makePrecertLeafTBS(der, []byte{0x01, 0x02})
+		result, err := New(nil).ParseEntry(ctlog.RawEntry{LeafInput: leaf, ExtraData: extra}, 0, "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if want := precert.Issuer.CommonName; result.Issuer != want {
+			t.Errorf("Issuer = %q, want %q", result.Issuer, want)
+		}
+	})
 }
 
 func TestParseEntry_PrecertDomainFilter(t *testing.T) {
