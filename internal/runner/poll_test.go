@@ -60,7 +60,7 @@ func pollRunner(t *testing.T) (*Runner, *output.Writer) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { writer.Close() })
-	return &Runner{opts: &Options{BatchSize: 10, Workers: 1}}, writer
+	return &Runner{opts: &Options{BatchSize: 10, Workers: 1, StateDir: t.TempDir()}}, writer
 }
 
 func poll(t *testing.T, ctx context.Context, src *pollSource, prevSize int64, gaps []ctlog.Range) (int64, []ctlog.Range) {
