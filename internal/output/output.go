@@ -19,12 +19,13 @@ const maxDedup = 1_000_000
 type Writer struct {
 	mu          sync.Mutex
 	bw          *bufio.Writer
-	closer      io.Closer
+	file        *os.File
 	jsonMode    bool
 	fields      string
 	seen        map[string]struct{}
 	dedupWarned bool
 	written     int
+	err         error // first failed flush or sync
 }
 
 func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput bool) (*Writer, error) {
@@ -44,7 +45,7 @@ func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput boo
 			return nil, fmt.Errorf("creating output file: %w", err)
 		}
 		w.bw = bufio.NewWriter(io.MultiWriter(f, os.Stdout))
-		w.closer = f
+		w.file = f
 	} else {
 		w.bw = bufio.NewWriter(os.Stdout)
 	}
@@ -178,11 +179,11 @@ func (w *Writer) writeJSON(result *ctlog.CertResult) {
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := w.bw.Flush(); err != nil {
+	if err := w.flush(); err != nil {
 		return err
 	}
-	if w.closer != nil {
-		return w.closer.Close()
+	if w.file != nil {
+		return w.file.Close()
 	}
 	return nil
 }
@@ -190,7 +191,38 @@ func (w *Writer) Close() error {
 func (w *Writer) Flush() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.bw.Flush()
+	return w.flush()
+}
+
+func (w *Writer) Sync() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.flush(); err != nil {
+		return err
+	}
+	w.err = w.syncFile()
+	return w.err
+}
+
+func (w *Writer) flush() error {
+	if w.err == nil {
+		w.err = w.bw.Flush()
+	}
+	return w.err
+}
+
+func (w *Writer) syncFile() error {
+	if w.file == nil {
+		return nil
+	}
+	info, err := w.file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	return w.file.Sync()
 }
 
 func (w *Writer) Stats() (total int) {

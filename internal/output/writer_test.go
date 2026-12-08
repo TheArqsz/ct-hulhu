@@ -3,6 +3,7 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -468,4 +469,51 @@ func TestWriter_StatsCountsWrittenLinesAtDedupCap(t *testing.T) {
 		t.Errorf("Stats() = %d, want 3 written lines past the dedup cap", got)
 	}
 	_ = w.Close()
+}
+
+func TestWriterSync(t *testing.T) {
+	for name, path := range map[string]string{
+		"regular file": filepath.Join(t.TempDir(), "out.txt"),
+		"device":       os.DevNull,
+		"stdout only":  "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, err := NewWriter(path, false, "domains", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Close()
+			if err := w.Sync(); err != nil {
+				t.Errorf("Sync() = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestWriter_KeepsFirstSyncError(t *testing.T) {
+	w, err := NewWriter(filepath.Join(t.TempDir(), "out.txt"), false, "domains", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := w.file
+	defer good.Close()
+
+	closed, err := os.CreateTemp(t.TempDir(), "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+
+	w.file = closed
+	first := w.Sync()
+	if first == nil {
+		t.Fatal("Sync() on a closed file = nil, want an error")
+	}
+	w.file = good
+
+	for name, call := range map[string]func() error{"Sync": w.Sync, "Flush": w.Flush, "Close": w.Close} {
+		if err := call(); !errors.Is(err, first) {
+			t.Errorf("%s() after a failed sync = %v, want %v", name, err, first)
+		}
+	}
 }
