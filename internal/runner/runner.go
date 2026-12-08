@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -926,8 +927,16 @@ func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 			}
 			target, err := r.probeLog(ctx, u)
 			if err != nil {
-				log.Warning("skipping %v", err)
-				continue
+				saved, ok := logTarget{}, false
+				if r.opts.Monitor && r.opts.Resume {
+					saved, ok = r.savedTarget(u)
+				}
+				if !ok {
+					log.Warning("skipping %v", err)
+					continue
+				}
+				log.Warning("following from saved state: %v", err)
+				target = saved
 			}
 			targets = append(targets, target)
 		}
@@ -945,11 +954,18 @@ func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 	}
 
 	logs := loglist.FilterLogs(logList, r.opts.LogState)
+	selected := len(logs)
+	if r.opts.Monitor && r.opts.Resume {
+		logs = r.addSavedLogs(logs, loglist.FilterLogs(logList, "all"))
+	}
 	if len(logs) == 0 {
 		return nil, fmt.Errorf("no logs found matching state filter '%s'", r.opts.LogState)
 	}
 
-	log.Info("found %d %s CT logs", len(logs), r.opts.LogState)
+	log.Info("found %d %s CT logs", selected, r.opts.LogState)
+	if n := len(logs) - selected; n > 0 {
+		log.Info("also following %d log(s) with saved state", n)
+	}
 
 	targets := make([]logTarget, len(logs))
 	for i, l := range logs {
@@ -957,6 +973,38 @@ func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 	}
 
 	return targets, nil
+}
+
+// addSavedLogs appends the logs that have a state file but are not selected.
+func (r *Runner) addSavedLogs(selected, all []loglist.LogWithOperator) []loglist.LogWithOperator {
+	seen := make(map[string]bool)
+	for _, l := range selected {
+		seen[l.Log.FullURL()] = true
+	}
+	for _, l := range all {
+		url := l.Log.FullURL()
+		if seen[url] {
+			continue
+		}
+		// An unreadable file counts, so that loading it reports the error.
+		if _, err := os.Stat(r.monitorStatePath(url)); !errors.Is(err, fs.ErrNotExist) {
+			selected = append(selected, l)
+		}
+	}
+	return selected
+}
+
+// savedTarget also reports true for a state file that cannot be loaded, so that
+// initMonitorLogs fails on it instead of the log being skipped.
+func (r *Runner) savedTarget(url string) (logTarget, bool) {
+	saved, err := r.loadMonitorState(url)
+	switch {
+	case err != nil:
+		return logTarget{url: url}, true
+	case saved == nil:
+		return logTarget{}, false
+	}
+	return logTarget{url: url, tiled: saved.Tiled}, true
 }
 
 func (r *Runner) calculateRange(treeSize int64) (start, end int64) {
