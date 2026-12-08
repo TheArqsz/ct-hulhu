@@ -519,6 +519,21 @@ func TestBuildResult_CommonNameDomains(t *testing.T) {
 	}
 }
 
+func TestBuildResult_DomainsSorted(t *testing.T) {
+	der := makeTestCert(t, "h.example.com", []string{"g.example.com", "b.example.com", "f.example.com", "a.example.com", "e.example.com", "c.example.com", "d.example.com"}, nil, nil)
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(nil)
+	result := p.buildResult(&ctlog.CertInfo{Cert: cert, Timestamp: time.Now()}, "")
+
+	want := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com", "f.example.com", "g.example.com", "h.example.com"}
+	if !slices.Equal(result.Domains, want) {
+		t.Errorf("Domains = %v, want %v", result.Domains, want)
+	}
+}
+
 func TestContainsFoldASCII_WorstCase(t *testing.T) {
 	data := bytes.Repeat([]byte("A"), 1_000_000)
 

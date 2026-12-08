@@ -272,6 +272,7 @@ func (p *Parser) buildResult(info *ctlog.CertInfo, logURL string) *ctlog.CertRes
 	for d := range domainSet {
 		domains = append(domains, d)
 	}
+	slices.Sort(domains)
 
 	ips := make([]string, 0, len(cert.IPAddresses))
 	for _, ip := range cert.IPAddresses {
