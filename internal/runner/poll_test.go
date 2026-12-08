@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TheArqsz/ct-hulhu/internal/certparser"
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
@@ -65,8 +66,9 @@ func pollRunner(t *testing.T) (*Runner, *output.Writer) {
 func poll(t *testing.T, ctx context.Context, src *pollSource, prevSize int64, gaps []ctlog.Range) (int64, []ctlog.Range) {
 	t.Helper()
 	r, writer := pollRunner(t)
-	return r.pollLog(ctx, src, logTarget{url: "https://log.example/"}, prevSize, gaps,
-		certparser.New(nil), writer)
+	p, _ := r.pollLog(ctx, src, logTarget{url: "https://log.example/"},
+		monitorPos{pos: prevSize, gaps: gaps}, true, certparser.New(nil), writer)
+	return p.pos, p.gaps
 }
 
 func TestPollLog_FailedDeltaRecordedAndPositionAdvances(t *testing.T) {
@@ -194,4 +196,117 @@ func TestPollLog_CancelReturnsStateUnchanged(t *testing.T) {
 			t.Errorf("poll = (%d, %v), want (10, %v)", pos, remaining, gaps)
 		}
 	})
+}
+
+func TestPollLog_StepBoundsNewEntries(t *testing.T) {
+	r, writer := pollRunner(t)
+	r.step = 20
+	src := &pollSource{treeSize: 50}
+
+	p, again := r.pollLog(context.Background(), src, logTarget{url: "https://log.example/"},
+		monitorPos{}, true, certparser.New(nil), writer)
+
+	if p.pos != 20 || !again {
+		t.Errorf("poll = (%d, %v), want (20, true)", p.pos, again)
+	}
+}
+
+func TestPollLog_NoImmediateRepollWithoutProgress(t *testing.T) {
+	r, writer := pollRunner(t)
+	r.step = 20
+	src := &pollSource{treeSize: 50, fail: func(int64, int64) error {
+		return &ctlog.StatusError{StatusCode: http.StatusForbidden, URL: "test"}
+	}}
+
+	_, again := r.pollLog(context.Background(), src, logTarget{url: "https://log.example/"},
+		monitorPos{}, true, certparser.New(nil), writer)
+
+	if again {
+		t.Error("again = true after a poll that fetched nothing")
+	}
+}
+
+func TestPollLog_SmallerTreeKeepsPosition(t *testing.T) {
+	pos, gaps := poll(t, context.Background(), &pollSource{treeSize: 5}, 30, nil)
+	if pos != 30 || len(gaps) != 0 {
+		t.Errorf("poll = (%d, %v), want (30, [])", pos, gaps)
+	}
+}
+
+func TestFollowLog_DrainsBacklogWithoutWaitingOrRetryingGaps(t *testing.T) {
+	r, writer := pollRunner(t)
+	r.step = 20
+	done := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &pollSource{treeSize: 50, fail: func(start, _ int64) error {
+		switch start {
+		case 0:
+			return &ctlog.StatusError{StatusCode: http.StatusForbidden, URL: "test"}
+		case 40:
+			close(done)
+		}
+		return nil
+	}}
+	result := make(chan error, 1)
+	go func() {
+		result <- r.monitorLogs(ctx, []monitorLog{{source: src, target: logTarget{url: "https://log.example/"}}},
+			certparser.New(nil), writer, time.Hour)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("backlog was not drained before the next interval")
+	}
+	cancel()
+	if err := awaitMonitor(t, result); err != nil {
+		t.Errorf("monitorLogs() = %v, want nil", err)
+	}
+	want := [][2]int64{{0, 9}, {10, 19}, {20, 29}, {30, 39}, {40, 49}}
+	if !slices.Equal(src.requested(), want) {
+		t.Errorf("requests = %v, want %v", src.requested(), want)
+	}
+}
+
+func TestTakeRetry(t *testing.T) {
+	gaps := []ctlog.Range{{Start: 0, End: 30}, {Start: 50, End: 60}}
+	retry, keep, next := takeRetry(gaps, 0, 20)
+	if !slices.Equal(retry, []ctlog.Range{{Start: 0, End: 20}}) ||
+		!slices.Equal(keep, []ctlog.Range{{Start: 20, End: 30}, {Start: 50, End: 60}}) || next != 20 {
+		t.Errorf("first = (%v, %v, %d)", retry, keep, next)
+	}
+	retry, keep, next = takeRetry(gaps, next, 20)
+	if !slices.Equal(retry, []ctlog.Range{{Start: 20, End: 30}, {Start: 50, End: 60}}) ||
+		!slices.Equal(keep, []ctlog.Range{{Start: 0, End: 20}}) || next != 60 {
+		t.Errorf("second = (%v, %v, %d)", retry, keep, next)
+	}
+	retry, _, _ = takeRetry(gaps, next, 20)
+	if !slices.Equal(retry, []ctlog.Range{{Start: 0, End: 20}}) {
+		t.Errorf("wrapped = %v", retry)
+	}
+}
+
+func TestPollLog_WarnOnceStateClearsOnRecovery(t *testing.T) {
+	r, writer := pollRunner(t)
+	src := &pollSource{treeErr: errors.New("boom")}
+	next := func(p monitorPos) monitorPos {
+		p, _ = r.pollLog(context.Background(), src, logTarget{url: "https://log.example/"},
+			p, true, certparser.New(nil), writer)
+		return p
+	}
+
+	p := next(monitorPos{pos: 30})
+	if !p.unreachable {
+		t.Error("unreachable not set after a failed poll")
+	}
+	src.treeErr, src.treeSize = nil, 5
+	p = next(p)
+	if p.unreachable || !p.shrunk {
+		t.Errorf("unreachable = %v, shrunk = %v, want false, true", p.unreachable, p.shrunk)
+	}
+	src.treeSize = 30
+	if p = next(p); p.shrunk {
+		t.Error("shrunk not cleared after the tree caught up")
+	}
 }

@@ -27,8 +27,11 @@ import (
 	"github.com/TheArqsz/ct-hulhu/internal/updater"
 )
 
+const monitorStep = 100_000
+
 type Runner struct {
 	opts *Options
+	step int64 // entries per monitor poll, 0 means monitorStep
 }
 
 func New(opts *Options) *Runner {
@@ -538,53 +541,94 @@ func (r *Runner) monitorLogs(ctx context.Context, logs []monitorLog, parser *cer
 	return nil
 }
 
-// followLog polls one log immediately and then every interval. It returns the
-// number of entries still unrecovered when ctx is done.
+// followLog polls one log immediately and then every interval, or without
+// waiting while it is catching up. It returns the number of entries still
+// unrecovered when ctx is done.
 func (r *Runner) followLog(ctx context.Context, l monitorLog, parser *certparser.Parser, writer *output.Writer, interval time.Duration) (int64, error) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	pos, gaps := l.treeSize, []ctlog.Range(nil)
+	p, retry := monitorPos{pos: l.treeSize}, true
 	for {
-		pos, gaps = r.pollLog(ctx, l.source, l.target, pos, gaps, parser, writer)
+		var again bool
+		p, again = r.pollLog(ctx, l.source, l.target, p, retry, parser, writer)
 		if err := writer.Flush(); err != nil {
-			return countEntries(gaps), fmt.Errorf("writing output: %w", err)
+			return countEntries(p.gaps), fmt.Errorf("writing output: %w", err)
+		}
+		if again && ctx.Err() == nil {
+			select {
+			case <-ticker.C:
+				retry = true
+			default:
+				retry = false
+			}
+			continue
 		}
 		select {
 		case <-ctx.Done():
-			return countEntries(gaps), nil
+			return countEntries(p.gaps), nil
 		case <-ticker.C:
+			retry = true
 		}
 	}
 }
 
-// pollLog fetches new entries and any gaps left by earlier polls. It returns the
-// position to continue from and the ranges that still failed.
+type monitorPos struct {
+	pos         int64
+	gaps        []ctlog.Range
+	retryFrom   int64
+	shrunk      bool
+	unreachable bool
+}
+
+// pollLog fetches up to one step of new entries and, if retry is set, up to one
+// step of the gaps left by earlier polls. It returns the state to continue from
+// and whether to poll again without waiting.
 func (r *Runner) pollLog(
 	ctx context.Context,
 	source ctlog.Source,
 	target logTarget,
-	prevSize int64,
-	gaps []ctlog.Range,
+	p monitorPos,
+	retry bool,
 	parser *certparser.Parser,
 	writer *output.Writer,
-) (int64, []ctlog.Range) {
+) (monitorPos, bool) {
 	logURL := target.url
 	newSize, err := source.TreeSize(ctx)
+	if ctx.Err() != nil {
+		return p, false
+	}
 	if err != nil {
-		log.Debug("poll error for %s: %v", logURL, err)
-		return prevSize, gaps
+		report := log.Debug
+		if !p.unreachable {
+			report = log.Warning
+		}
+		report("poll error for %s: %v", logURL, err)
+		p.unreachable = true
+		return p, false
 	}
 
-	pending := slices.Clone(gaps)
-	if newSize > prevSize {
-		log.Info("[%s] %d new entries (tree %d -> %d)",
-			truncate(logURL, 40), newSize-prevSize, prevSize, newSize)
-		pending = append(pending, ctlog.Range{Start: prevSize, End: newSize})
+	next := p
+	next.unreachable = false
+	next.shrunk = newSize < p.pos
+	if next.shrunk && !p.shrunk {
+		log.Warning("[%s] tree size %d is behind position %d, waiting for it to catch up",
+			truncate(logURL, 40), newSize, p.pos)
 	}
-	pos := max(prevSize, newSize)
-	if len(pending) == 0 {
-		return pos, nil
+
+	step := cmp.Or(r.step, monitorStep)
+	var retried []ctlog.Range
+	keep := p.gaps
+	if retry {
+		retried, keep, next.retryFrom = takeRetry(p.gaps, p.retryFrom, step)
+	}
+
+	pending := slices.Clone(retried)
+	if newSize > p.pos {
+		log.Info("[%s] %d new entries (tree %d -> %d)",
+			truncate(logURL, 40), newSize-p.pos, p.pos, newSize)
+		next.pos = min(newSize, p.pos+step)
+		pending = append(pending, ctlog.Range{Start: p.pos, End: next.pos})
 	}
 	pending = mergeRanges(pending)
 
@@ -597,17 +641,46 @@ func (r *Runner) pollLog(
 	}
 	_ = writer.Flush()
 	if ctx.Err() != nil {
-		return prevSize, gaps
+		return p, false
 	}
-	failed = mergeRanges(failed)
 
 	if len(failed) > 0 {
 		log.Warning("[%s] %d entries not fetched, will retry", truncate(logURL, 40), countEntries(failed))
+	} else if len(retried) > 0 {
+		log.Info("[%s] fetched %d previously failed entries", truncate(logURL, 40), countEntries(retried))
 	}
-	if len(gaps) > 0 && len(failed) == 0 {
-		log.Info("[%s] fetched %d previously failed entries", truncate(logURL, 40), countEntries(gaps))
+	next.gaps = mergeRanges(append(slices.Clone(keep), failed...))
+	fetched := countEntries(pending) - countEntries(failed)
+	return next, next.pos < newSize && fetched > 0
+}
+
+// takeRetry picks up to limit entries from gaps in index order, starting at from
+// and wrapping, so a range that keeps failing cannot starve later ones. It
+// returns them, the remaining gaps and where the next call should start.
+func takeRetry(gaps []ctlog.Range, from, limit int64) (retry, keep []ctlog.Range, next int64) {
+	var ahead, behind []ctlog.Range
+	for _, g := range mergeRanges(slices.Clone(gaps)) {
+		if g.End > from {
+			ahead = append(ahead, ctlog.Range{Start: max(g.Start, from), End: g.End})
+		}
+		if g.Start < from {
+			behind = append(behind, ctlog.Range{Start: g.Start, End: min(g.End, from)})
+		}
 	}
-	return pos, failed
+
+	next = from
+	for _, g := range slices.Concat(ahead, behind) {
+		end := g.Start + min(limit, g.End-g.Start)
+		if end > g.Start {
+			retry = append(retry, ctlog.Range{Start: g.Start, End: end})
+			limit -= end - g.Start
+			next = end
+		}
+		if end < g.End {
+			keep = append(keep, ctlog.Range{Start: end, End: g.End})
+		}
+	}
+	return retry, mergeRanges(keep), next
 }
 
 // mergeRanges sorts rs in place and coalesces overlapping or adjacent ranges.
