@@ -16,6 +16,7 @@ import (
 
 	"github.com/TheArqsz/ct-hulhu/internal/certparser"
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
+	"github.com/TheArqsz/ct-hulhu/internal/loglist"
 	"github.com/TheArqsz/ct-hulhu/internal/output"
 )
 
@@ -279,5 +280,65 @@ func TestMonitorLogs_SaveFailure(t *testing.T) {
 		if (err != nil) != resume {
 			t.Errorf("resume=%v: err = %v", resume, err)
 		}
+	}
+}
+
+func TestAddSavedLogs(t *testing.T) {
+	r := New(&Options{StateDir: t.TempDir()})
+	entry := func(url string) loglist.LogWithOperator {
+		return loglist.LogWithOperator{Log: loglist.Log{URL: url}}
+	}
+	usable, readonly, unseen := entry("https://a.example/"), entry("https://b.example/"), entry("https://c.example/")
+	for _, u := range []string{usable.Log.URL, readonly.Log.URL} {
+		if err := r.saveMonitorState(monitorState{LogURL: u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := r.addSavedLogs([]loglist.LogWithOperator{usable}, []loglist.LogWithOperator{usable, readonly, unseen})
+
+	var urls []string
+	for _, l := range got {
+		urls = append(urls, l.Log.URL)
+	}
+	if want := []string{usable.Log.URL, readonly.Log.URL}; !slices.Equal(urls, want) {
+		t.Errorf("urls = %v, want %v", urls, want)
+	}
+}
+
+func TestResolveLogTargets_ResumeKeepsUnreachableNamedLog(t *testing.T) {
+	r, _, _ := monitorFixture(t, true, 40)
+	const url = "https://down.invalid/"
+	r.opts.Monitor, r.opts.LogURL = true, stringSlice{url}
+	if err := r.saveMonitorState(monitorState{LogURL: url, Tiled: true, Position: 3}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := r.resolveLogTargets(t.Context())
+
+	if want := []logTarget{{url: url, tiled: true}}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("targets = (%v, %v), want %v", got, err, want)
+	}
+}
+
+func TestResolveLogTargets_DamagedStateOfUnreachableLog(t *testing.T) {
+	r, _, _ := monitorFixture(t, true, 40)
+	const url = "https://down.invalid/"
+	r.opts.Monitor, r.opts.LogURL = true, stringSlice{url}
+	if err := os.MkdirAll(r.opts.StateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.monitorStatePath(url), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	targets, err := r.resolveLogTargets(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.initMonitorLogs(t.Context(), targets)
+
+	if err == nil || !strings.Contains(err.Error(), r.monitorStatePath(url)) {
+		t.Errorf("err = %v, want one naming the state file", err)
 	}
 }

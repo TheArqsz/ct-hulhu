@@ -110,6 +110,7 @@ ct-hulhu -m -d example.com -resume -o domains.txt
 ```
 
 - A log with no saved position starts at the current tree position.
+- With `-resume`, logs with saved state are still followed after they leave the `-log-state` selection. A log removed from the log list is not followed.
 - Without `-resume` the saved position is replaced, with a warning if entries are skipped.
 - Results can repeat after a restart.
 - Two monitors need separate `-state-dir` values.
