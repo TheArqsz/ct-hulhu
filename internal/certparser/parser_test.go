@@ -136,7 +136,7 @@ func BenchmarkRawBytesMatchDomain(b *testing.B) {
 	}
 }
 
-func makeX509Leaf(t *testing.T, certDER []byte) []byte {
+func makeX509Leaf(t testing.TB, certDER []byte) []byte {
 	t.Helper()
 	var buf []byte
 	buf = append(buf, 0, 0)
@@ -159,7 +159,7 @@ var poisonExtension = pkix.Extension{
 	Value:    []byte{0x05, 0x00},
 }
 
-func makePrecertLeaf(t *testing.T, certDER []byte) (leaf, extra []byte) {
+func makePrecertLeaf(t testing.TB, certDER []byte) (leaf, extra []byte) {
 	t.Helper()
 	cert, err := x509.ParseCertificate(certDER)
 	if err != nil {
@@ -185,7 +185,7 @@ func makePrecertLeafTBS(certDER, tbs []byte) (leaf, extra []byte) {
 	return buf, ed
 }
 
-func makeTestCert(t *testing.T, cn string, dnsNames []string, ips []net.IP, emails []string, extra ...pkix.Extension) []byte {
+func makeTestCert(t testing.TB, cn string, dnsNames []string, ips []net.IP, emails []string, extra ...pkix.Extension) []byte {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -781,4 +781,21 @@ func TestNormalizeDomain_InvalidIDN(t *testing.T) {
 	if _, err := NormalizeDomain("münch!en.de"); err == nil {
 		t.Error("expected error for invalid internationalised name")
 	}
+}
+
+func FuzzParseEntry(f *testing.F) {
+	der := makeTestCert(f, "test.example.com", []string{"test.example.com"},
+		[]net.IP{net.ParseIP("203.0.113.7")}, []string{"admin@example.com"})
+	f.Add(makeX509Leaf(f, der), []byte(nil))
+	leaf, extra := makePrecertLeaf(f, makeTestCert(f, "precert.example.com",
+		[]string{"precert.example.com"}, nil, nil, poisonExtension))
+	f.Add(leaf, extra)
+
+	p := New([]string{"example.com", "203.0.113.7", "2001:db8::1"})
+	f.Fuzz(func(t *testing.T, leaf, extra []byte) {
+		result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf, ExtraData: extra}, 42, "")
+		if err == nil && result != nil && result.Index != 42 {
+			t.Fatalf("Index = %d, want 42", result.Index)
+		}
+	})
 }

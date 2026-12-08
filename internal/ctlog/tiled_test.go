@@ -478,3 +478,29 @@ func TestTiledEntries_ConcurrentUse(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func FuzzParseDataTile(f *testing.F) {
+	entries := testEntries(4)
+	f.Add(tileOf(entries[:1]), uint8(1))
+	f.Add(tileOf(entries), uint8(4))
+	f.Add(append(tileOf(entries), 0x00), uint8(4))
+	f.Add(tileOf(entries[:2]), uint8(3))
+	f.Fuzz(func(t *testing.T, body []byte, width uint8) {
+		got, err := parseDataTile(body, int64(width))
+		if err == nil && len(got) != int(width) {
+			t.Fatalf("got %d entries, want %d", len(got), width)
+		}
+	})
+}
+
+func FuzzParseCheckpointSize(f *testing.F) {
+	f.Add([]byte(checkpointBody(0)))
+	f.Add([]byte(checkpointBody(1 << 40)))
+	f.Add([]byte("log.example.com/2027h1\n12\n"))
+	f.Fuzz(func(t *testing.T, body []byte) {
+		size, err := parseCheckpointSize(body)
+		if err == nil && size < 0 {
+			t.Fatalf("size = %d, want >= 0", size)
+		}
+	})
+}
