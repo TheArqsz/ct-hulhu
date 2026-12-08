@@ -491,6 +491,7 @@ func TestBuildResult_CommonNameDomains(t *testing.T) {
 		{"cn without dot", "localhost", nil, nil},
 		{"cn with invalid chars", "exa mple.com", nil, nil},
 		{"cn mixed case", "App.Example.COM", nil, []string{"app.example.com"}},
+		{"ip cn", "192.0.2.1", nil, nil},
 	}
 
 	for _, tt := range tests {

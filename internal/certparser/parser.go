@@ -313,6 +313,9 @@ func isHostname(name string) bool {
 	if !strings.Contains(name, ".") {
 		return false
 	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return false
+	}
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		switch {
