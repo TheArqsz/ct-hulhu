@@ -353,12 +353,5 @@ func matchesDomain(domain, filter string) bool {
 		return true
 	}
 
-	if strings.HasPrefix(domain, "*.") {
-		baseDomain := domain[2:]
-		if baseDomain == filter || strings.HasSuffix(baseDomain, "."+filter) {
-			return true
-		}
-	}
-
 	return false
 }

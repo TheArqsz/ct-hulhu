@@ -35,6 +35,9 @@ func TestMatchesDomain(t *testing.T) {
 		{"*.example.com", "example.com", true},
 		{"*.sub.example.com", "example.com", true},
 		{"*.other.com", "example.com", false},
+		{"*.notexample.com", "example.com", false},
+		{"*.example.com", "foo.example.com", false},
+		{"*.sub.example.com", "sub.example.com", true},
 
 		{"example.com.evil.com", "example.com", false},
 		{"test.com", "example.com", false},
