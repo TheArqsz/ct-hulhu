@@ -34,6 +34,7 @@ const (
 var (
 	apiBase    = "https://api.github.com"
 	goInstall  = installWithGo
+	renameFile = os.Rename
 	executable = func() (string, error) {
 		p, err := os.Executable()
 		if err != nil {
@@ -266,7 +267,18 @@ func downloadBinary(ctx context.Context, version string) error {
 		return err
 	}
 
-	return os.Rename(tmpPath, execPath)
+	// Windows cannot overwrite a running exe but can rename it aside.
+	oldPath := execPath + ".old"
+	_ = os.Remove(oldPath)
+	if err := renameFile(execPath, oldPath); err != nil {
+		return err
+	}
+	if err := renameFile(tmpPath, execPath); err != nil {
+		_ = renameFile(oldPath, execPath)
+		return err
+	}
+	_ = os.Remove(oldPath)
+	return nil
 }
 
 func extractFromTarGz(data []byte, binaryName string) ([]byte, error) {

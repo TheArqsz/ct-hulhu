@@ -488,3 +488,64 @@ func TestDownloadBinaryPicksExactArchiveName(t *testing.T) {
 		t.Errorf("installed %q, want %q", got, "real")
 	}
 }
+
+func currentArchive(t *testing.T, version, body string) fakeAsset {
+	t.Helper()
+	bin, archive := "ct-hulhu", makeTarGz
+	if runtime.GOOS == "windows" {
+		bin, archive = "ct-hulhu.exe", makeZip
+	}
+	return fakeAsset{
+		name: archiveName(version),
+		body: archive(t, map[string][]byte{bin: []byte(body)}),
+	}
+}
+
+func TestDownloadBinaryReplacesBinaryWithoutLeftovers(t *testing.T) {
+	execPath := serveRelease(t, "1.0.0", currentArchive(t, "1.0.0", "new"))
+	if err := os.WriteFile(execPath+".old", []byte("stale"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := downloadBinary(context.Background(), "1.0.0"); err != nil {
+		t.Fatalf("downloadBinary: %v", err)
+	}
+	got, err := os.ReadFile(execPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "new" {
+		t.Errorf("installed %q, want %q", got, "new")
+	}
+	for _, suffix := range []string{".old", ".tmp"} {
+		if _, err := os.Stat(execPath + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left behind: stat error %v", suffix, err)
+		}
+	}
+}
+
+func TestDownloadBinaryRestoresOriginalWhenSwapFails(t *testing.T) {
+	execPath := serveRelease(t, "1.0.0", currentArchive(t, "1.0.0", "new"))
+	prev := renameFile
+	renameFile = func(oldpath, newpath string) error {
+		if oldpath == execPath+".tmp" {
+			return errors.New("injected failure")
+		}
+		return os.Rename(oldpath, newpath)
+	}
+	t.Cleanup(func() { renameFile = prev })
+
+	if err := downloadBinary(context.Background(), "1.0.0"); err == nil {
+		t.Fatal("downloadBinary succeeded, want error")
+	}
+	got, err := os.ReadFile(execPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "old" {
+		t.Errorf("binary is %q after failed swap, want original %q", got, "old")
+	}
+	if _, err := os.Stat(execPath + ".old"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".old left behind: stat error %v", err)
+	}
+}
