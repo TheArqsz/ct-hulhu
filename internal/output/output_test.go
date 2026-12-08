@@ -54,7 +54,7 @@ func TestSanitize(t *testing.T) {
 }
 
 func FuzzSanitize(f *testing.F) {
-	for _, s := range []string{"example.com", "\x1b[31mred\x1b[0m", "\x1b]0;title\x07example.com", "a‮b", "a\xffb", "münchen.de"} {
+	for _, s := range []string{"example.com", "\x1b[31mred\x1b[0m", "\x1b]0;title\x07example.com", "a\u202eb", "a\xffb", "münchen.de"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
