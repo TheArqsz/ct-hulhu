@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -460,14 +459,15 @@ func (r *Runner) monitor(ctx context.Context) error {
 
 	pollInterval := time.Duration(r.opts.PollInterval) * time.Second
 
-	var treeMu sync.Mutex
-	lastTreeSize := make(map[string]int64)
-	gaps := make(map[string][]ctlog.Range)
-	sources := make(map[string]ctlog.Source)
-	monitored := make(map[string]logTarget)
-
+	var mu sync.Mutex
+	var logs []monitorLog
 	var initWg sync.WaitGroup
+	seen := make(map[string]bool)
 	for _, target := range targets {
+		if seen[target.url] {
+			continue
+		}
+		seen[target.url] = true
 		initWg.Add(1)
 		go func(target logTarget) {
 			defer initWg.Done()
@@ -477,83 +477,83 @@ func (r *Runner) monitor(ctx context.Context) error {
 				log.Warning("skipping %s: %v", target.url, err)
 				return
 			}
-			treeMu.Lock()
-			sources[target.url] = source
-			monitored[target.url] = target
-			lastTreeSize[target.url] = treeSize
-			treeMu.Unlock()
+			mu.Lock()
+			logs = append(logs, monitorLog{source: source, target: target, treeSize: treeSize})
+			mu.Unlock()
 			log.Debug("[%s] starting at tree size %d", truncate(target.url, 50), treeSize)
 		}(target)
 	}
 	initWg.Wait()
 
-	if len(lastTreeSize) == 0 {
+	if len(logs) == 0 {
 		return fmt.Errorf("could not connect to any CT logs")
 	}
 
-	ticker := time.NewTicker(pollInterval)
+	log.Info("connected to %d log(s), polling every %vs (Ctrl+C to stop)", len(logs), r.opts.PollInterval)
+
+	return r.monitorLogs(ctx, logs, parser, writer, pollInterval)
+}
+
+type monitorLog struct {
+	source   ctlog.Source
+	target   logTarget
+	treeSize int64
+}
+
+// monitorLogs polls each log on its own schedule until ctx is done. A write
+// error in any log cancels the others and is returned.
+func (r *Runner) monitorLogs(ctx context.Context, logs []monitorLog, parser *certparser.Parser, writer *output.Writer, interval time.Duration) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	missing := make([]int64, len(logs))
+	errs := make([]error, len(logs))
+	var wg sync.WaitGroup
+	for i, l := range logs {
+		wg.Go(func() {
+			missing[i], errs[i] = r.followLog(ctx, l, parser, writer, interval)
+			if errs[i] != nil {
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	var unrecovered int64
+	for _, n := range missing {
+		unrecovered += n
+	}
+	if unrecovered > 0 {
+		log.Warning("monitor stopped with %d failed entries not recovered", unrecovered)
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("closing output: %w", err)
+	}
+	log.Success("monitor stopped - %d results written", writer.Stats())
+	return nil
+}
+
+// followLog polls one log immediately and then every interval. It returns the
+// number of entries still unrecovered when ctx is done.
+func (r *Runner) followLog(ctx context.Context, l monitorLog, parser *certparser.Parser, writer *output.Writer, interval time.Duration) (int64, error) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	log.Info("connected to %d log(s), polling every %vs (Ctrl+C to stop)", len(lastTreeSize), r.opts.PollInterval)
-
-	poll := func() {
-		if ctx.Err() != nil {
-			return
-		}
-
-		var wg sync.WaitGroup
-		monitorSem := make(chan struct{}, r.opts.Workers)
-		treeMu.Lock()
-		urls := slices.Collect(maps.Keys(lastTreeSize))
-		treeMu.Unlock()
-		for _, logURL := range urls {
-			wg.Add(1)
-			monitorSem <- struct{}{}
-			go func(logURL string) {
-				defer func() { <-monitorSem }()
-				defer wg.Done()
-
-				treeMu.Lock()
-				prevSize, prevGaps := lastTreeSize[logURL], gaps[logURL]
-				treeMu.Unlock()
-
-				newSize, remaining := r.pollLog(ctx, sources[logURL], monitored[logURL], prevSize, prevGaps, parser, writer)
-
-				treeMu.Lock()
-				lastTreeSize[logURL] = newSize
-				gaps[logURL] = remaining
-				treeMu.Unlock()
-			}(logURL)
-		}
-		wg.Wait()
-	}
-
-	poll()
-	if err := writer.Flush(); err != nil {
-		return fmt.Errorf("writing output: %w", err)
-	}
+	pos, gaps := l.treeSize, []ctlog.Range(nil)
 	for {
+		pos, gaps = r.pollLog(ctx, l.source, l.target, pos, gaps, parser, writer)
+		if err := writer.Flush(); err != nil {
+			return countEntries(gaps), fmt.Errorf("writing output: %w", err)
+		}
 		select {
 		case <-ctx.Done():
-			treeMu.Lock()
-			var missing int64
-			for _, rs := range gaps {
-				missing += countEntries(rs)
-			}
-			treeMu.Unlock()
-			if missing > 0 {
-				log.Warning("monitor stopped with %d failed entries not recovered", missing)
-			}
-			if err := writer.Close(); err != nil {
-				return fmt.Errorf("closing output: %w", err)
-			}
-			log.Success("monitor stopped - %d results written", writer.Stats())
-			return nil
+			return countEntries(gaps), nil
 		case <-ticker.C:
-			poll()
-			if err := writer.Flush(); err != nil {
-				return fmt.Errorf("writing output: %w", err)
-			}
 		}
 	}
 }

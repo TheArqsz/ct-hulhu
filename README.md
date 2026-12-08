@@ -100,7 +100,7 @@ ct-hulhu -m -d example.com -pi 5 -silent
 ct-hulhu -m -d example.com -silent | httpx -silent | nuclei -t cves/
 ```
 
-Monitor starts at the current tree position (no history replay) and polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed. Entries it could not fetch are kept in memory and tried again on each later poll, so they are lost if monitor stops.
+Monitor starts at the current tree position (no history replay) and polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed. Entries it could not fetch are kept in memory and tried again on each later poll, so they are lost if monitor stops. Each log is polled on its own schedule and gets up to `-w` workers, so a slow log does not hold up the others.
 
 ### Pipeline integration
 
@@ -142,7 +142,7 @@ LOG SELECTION:
        -log-state string      filter logs by state: usable/readonly/retired/qualified/all (default: usable)
 
 SCRAPING:
-  -w,  -workers int           concurrent fetch workers (default: 4)
+  -w,  -workers int           concurrent fetch workers, per log with -m (default: 4)
   -pw, -parse-workers int     concurrent parse workers, 0 = auto (default: 0)
   -bs, -batch-size int        entries per request (default: 256)
   -rl, -rate-limit int        max requests/sec per log, 0 = unlimited (default: 0)
