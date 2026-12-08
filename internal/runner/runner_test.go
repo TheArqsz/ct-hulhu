@@ -800,7 +800,21 @@ func TestCollectDomains_RejectsEmptyAfterNormalization(t *testing.T) {
 	}
 }
 
+func setStderr(t *testing.T, f *os.File) {
+	t.Helper()
+	orig := os.Stderr
+	os.Stderr = f
+	t.Cleanup(func() { os.Stderr = orig })
+}
+
 func TestConfigureLoggerNoColorEnv(t *testing.T) {
+	tty, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tty.Close() })
+	setStderr(t, tty)
+
 	t.Setenv("NO_COLOR", "1")
 	configureLogger(false, false, false)
 	if !log.noColor {
@@ -811,5 +825,20 @@ func TestConfigureLoggerNoColorEnv(t *testing.T) {
 	configureLogger(false, false, false)
 	if log.noColor {
 		t.Error("NO_COLOR empty, want colour enabled")
+	}
+}
+
+func TestConfigureLoggerNoColorWhenStderrNotTerminal(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(); w.Close() })
+	setStderr(t, w)
+
+	t.Setenv("NO_COLOR", "")
+	configureLogger(false, false, false)
+	if !log.noColor {
+		t.Error("stderr is not a terminal, want colour disabled")
 	}
 }

@@ -24,7 +24,12 @@ var log = &logger{}
 func configureLogger(silent, verbose, noColor bool) {
 	log.silent = silent
 	log.verbose = verbose
-	log.noColor = noColor || os.Getenv("NO_COLOR") != ""
+	log.noColor = noColor || os.Getenv("NO_COLOR") != "" || !isTerminal(os.Stderr)
+}
+
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 func (l *logger) Info(format string, args ...any) {
