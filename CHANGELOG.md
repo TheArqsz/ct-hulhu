@@ -1,3 +1,14 @@
+## [1.1.11](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.10...v1.1.11) (2026-12-08)
+
+
+### Bug Fixes
+
+* **parser:** keep IP common names out of domains ([79a068c](https://github.com/TheArqsz/ct-hulhu/commit/79a068cfafe1383347b6a8be1c60c77018d81409))
+* **parser:** report the real issuer for precertificates ([bad5152](https://github.com/TheArqsz/ct-hulhu/commit/bad5152ea0e557e334424c112a9cb5849715606d))
+* **runner:** disable colour when stderr is not a terminal ([4358f8a](https://github.com/TheArqsz/ct-hulhu/commit/4358f8ad8fcd70f0a9625a387ad9ba1e3f9089bc))
+* **runner:** exit non-zero when a scrape is incomplete ([cbee650](https://github.com/TheArqsz/ct-hulhu/commit/cbee65087bf291a078e4d41721e5865b4c603235))
+* **runner:** poll each monitored log on its own loop ([c94fa59](https://github.com/TheArqsz/ct-hulhu/commit/c94fa59d3a971f4d38547fb5ae67fe5a696c2a96))
+
 ## [1.1.10](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.9...v1.1.10) (2026-12-08)
 
 
