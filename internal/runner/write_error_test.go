@@ -81,7 +81,7 @@ func TestScrapeLog_WriteErrorKeepsResumeState(t *testing.T) {
 		StateDir:  stateDir,
 		Output:    fullDevice,
 	})
-	if err := r.scrapeLog(context.Background(), logTarget{url: srv.srv.URL}, certparser.New(nil), writer); err == nil {
+	if _, err := r.scrapeLog(context.Background(), logTarget{url: srv.srv.URL}, certparser.New(nil), writer); err == nil {
 		t.Fatal("scrapeLog() = nil, want a write error")
 	}
 

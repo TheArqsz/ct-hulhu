@@ -484,12 +484,141 @@ func scrapeFakeLog(t *testing.T, logURL, stateDir string) error {
 	defer writer.Close()
 
 	r := New(opts)
-	return r.scrapeLog(context.Background(), logTarget{url: logURL}, certparser.New(nil), writer)
+	_, err = r.scrapeLog(context.Background(), logTarget{url: logURL}, certparser.New(nil), writer)
+	return err
 }
 
-func scrapeFakeTargets(t *testing.T, ctx context.Context, targets ...logTarget) error {
+func scrapeFakeTargets(t *testing.T, ctx context.Context, named bool, targets ...logTarget) error {
 	t.Helper()
 	configureLogger(true, false, true)
+	outPath := filepath.Join(t.TempDir(), "out.txt")
+	writer, err := output.NewWriter(outPath, false, "domains", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
+	opts := &Options{
+		Start:     -1,
+		Timeout:   5,
+		Retries:   0,
+		BatchSize: 10,
+		Workers:   4,
+		StateDir:  t.TempDir(),
+		Output:    outPath,
+	}
+	if named {
+		for _, target := range targets {
+			opts.LogURL = append(opts.LogURL, target.url)
+		}
+	}
+	return New(opts).scrapeTargets(ctx, targets, certparser.New(nil), writer)
+}
+
+func TestScrapeTargets_Outcome(t *testing.T) {
+	const treeSize = 40
+	ok := func(start, end int64) int { return http.StatusOK }
+	fail := func(start, end int64) int { return http.StatusInternalServerError }
+	failFirstBatch := func(start, end int64) int {
+		if start == 10 {
+			return http.StatusInternalServerError
+		}
+		return http.StatusOK
+	}
+
+	for _, named := range []bool{false, true} {
+		kind := "auto-discovered"
+		if named {
+			kind = "named"
+		}
+
+		t.Run(kind+"/every get-entries fails", func(t *testing.T) {
+			srv := newFakeCTLog(t, treeSize, fail)
+			err := scrapeFakeTargets(t, context.Background(), named, logTarget{url: srv.srv.URL})
+			if err == nil || !strings.Contains(err.Error(), "all 1 logs failed") {
+				t.Errorf("scrapeTargets() = %v, want all 1 logs failed", err)
+			}
+		})
+
+		t.Run(kind+"/tree size fails for every log", func(t *testing.T) {
+			broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(broken.Close)
+			err := scrapeFakeTargets(t, context.Background(), named, logTarget{url: broken.URL})
+			if err == nil || !strings.Contains(err.Error(), "all 1 logs failed") {
+				t.Errorf("scrapeTargets() = %v, want all 1 logs failed", err)
+			}
+		})
+
+		t.Run(kind+"/one good and one failing log", func(t *testing.T) {
+			good := newFakeCTLog(t, treeSize, ok)
+			bad := newFakeCTLog(t, treeSize, fail)
+			err := scrapeFakeTargets(t, context.Background(), named, logTarget{url: good.srv.URL}, logTarget{url: bad.srv.URL})
+			if named {
+				if err == nil || !strings.Contains(err.Error(), "incomplete: 1 of 2 logs failed") {
+					t.Errorf("scrapeTargets() = %v, want incomplete: 1 of 2 logs failed", err)
+				}
+			} else if err != nil {
+				t.Errorf("scrapeTargets() error: %v", err)
+			}
+		})
+
+		t.Run(kind+"/all logs complete", func(t *testing.T) {
+			a := newFakeCTLog(t, treeSize, ok)
+			b := newFakeCTLog(t, treeSize, ok)
+			if err := scrapeFakeTargets(t, context.Background(), named, logTarget{url: a.srv.URL}, logTarget{url: b.srv.URL}); err != nil {
+				t.Errorf("scrapeTargets() error: %v", err)
+			}
+		})
+
+		t.Run(kind+"/dropped entries", func(t *testing.T) {
+			srv := newFakeCTLog(t, treeSize, failFirstBatch)
+			err := scrapeFakeTargets(t, context.Background(), named, logTarget{url: srv.srv.URL})
+			if named {
+				if err == nil || !strings.Contains(err.Error(), "incomplete: 10 entries dropped") {
+					t.Errorf("scrapeTargets() = %v, want incomplete: 10 entries dropped", err)
+				}
+			} else if err != nil {
+				t.Errorf("scrapeTargets() error: %v", err)
+			}
+		})
+
+		t.Run(kind+"/cancelled during the only log", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
+				if end > 0 {
+					cancel()
+				}
+				return http.StatusInternalServerError
+			})
+			err := scrapeFakeTargets(t, ctx, named, logTarget{url: srv.srv.URL})
+			if err == nil || !strings.Contains(err.Error(), "interrupted before the scrape finished") {
+				t.Errorf("scrapeTargets() = %v, want interrupted before the scrape finished", err)
+			}
+		})
+
+		t.Run(kind+"/cancelled after entries were fetched", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
+				if start >= 20 {
+					cancel()
+				}
+				return http.StatusOK
+			})
+			err := scrapeFakeTargets(t, ctx, named, logTarget{url: srv.srv.URL})
+			if err == nil || !strings.Contains(err.Error(), "interrupted before the scrape finished") {
+				t.Errorf("scrapeTargets() = %v, want interrupted before the scrape finished", err)
+			}
+		})
+	}
+}
+
+func TestScrapeTargets_SkippedNamedLogIsIncomplete(t *testing.T) {
+	configureLogger(true, false, true)
+	srv := newFakeCTLog(t, 40, func(start, end int64) int { return http.StatusOK })
 	outPath := filepath.Join(t.TempDir(), "out.txt")
 	writer, err := output.NewWriter(outPath, false, "domains", false)
 	if err != nil {
@@ -500,61 +629,16 @@ func scrapeFakeTargets(t *testing.T, ctx context.Context, targets ...logTarget) 
 	r := New(&Options{
 		Start:     -1,
 		Timeout:   5,
-		Retries:   0,
 		BatchSize: 10,
 		Workers:   4,
 		StateDir:  t.TempDir(),
 		Output:    outPath,
+		LogURL:    []string{srv.srv.URL, "https://skipped.example/"},
 	})
-	return r.scrapeTargets(ctx, targets, certparser.New(nil), writer)
-}
-
-func TestScrapeTargets_AllLogsFailed(t *testing.T) {
-	const treeSize = 40
-	ok := func(start, end int64) int { return http.StatusOK }
-	fail := func(start, end int64) int { return http.StatusInternalServerError }
-
-	t.Run("every get-entries fails", func(t *testing.T) {
-		srv := newFakeCTLog(t, treeSize, fail)
-		err := scrapeFakeTargets(t, context.Background(), logTarget{url: srv.srv.URL})
-		if err == nil || !strings.Contains(err.Error(), "all 1 logs failed") {
-			t.Errorf("scrapeTargets() = %v, want all 1 logs failed", err)
-		}
-	})
-
-	t.Run("one good and one failing log", func(t *testing.T) {
-		good := newFakeCTLog(t, treeSize, ok)
-		bad := newFakeCTLog(t, treeSize, fail)
-		err := scrapeFakeTargets(t, context.Background(), logTarget{url: good.srv.URL}, logTarget{url: bad.srv.URL})
-		if err != nil {
-			t.Errorf("scrapeTargets() error: %v", err)
-		}
-	})
-
-	t.Run("tree size fails for every log", func(t *testing.T) {
-		broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		t.Cleanup(broken.Close)
-		err := scrapeFakeTargets(t, context.Background(), logTarget{url: broken.URL})
-		if err == nil || !strings.Contains(err.Error(), "all 1 logs failed") {
-			t.Errorf("scrapeTargets() = %v, want all 1 logs failed", err)
-		}
-	})
-
-	t.Run("cancelled during the only log", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		srv := newFakeCTLog(t, treeSize, func(start, end int64) int {
-			if end > 0 {
-				cancel()
-			}
-			return http.StatusInternalServerError
-		})
-		if err := scrapeFakeTargets(t, ctx, logTarget{url: srv.srv.URL}); err != nil {
-			t.Errorf("scrapeTargets() error = %v, want nil when cancelled", err)
-		}
-	})
+	err = r.scrapeTargets(context.Background(), []logTarget{{url: srv.srv.URL}}, certparser.New(nil), writer)
+	if err == nil || !strings.Contains(err.Error(), "incomplete: 1 of 2 logs failed") {
+		t.Errorf("scrapeTargets() = %v, want incomplete: 1 of 2 logs failed", err)
+	}
 }
 
 func TestScrapeLog_SavesOnlyContiguousProgress(t *testing.T) {

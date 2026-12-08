@@ -42,7 +42,7 @@ func TestScrapeLog_TiledTargetReadsTiles(t *testing.T) {
 
 	opts := &Options{Start: -1, Timeout: 5, BatchSize: 10, Workers: 1, StateDir: t.TempDir(), Output: outPath}
 	r := New(opts)
-	if err := r.scrapeLog(context.Background(), logTarget{url: srv.URL + "/", tiled: true}, certparser.New(nil), writer); err != nil {
+	if _, err := r.scrapeLog(context.Background(), logTarget{url: srv.URL + "/", tiled: true}, certparser.New(nil), writer); err != nil {
 		t.Fatalf("scrapeLog() error: %v", err)
 	}
 

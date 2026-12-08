@@ -162,11 +162,16 @@ func (r *Runner) scrape(ctx context.Context) error {
 		log.Info("filtering for domains: %s", strings.Join(domains, ", "))
 	}
 
-	if err := r.scrapeTargets(ctx, targets, parser, writer); err != nil {
-		return err
+	scrapeErr := r.scrapeTargets(ctx, targets, parser, writer)
+	if scrapeErr != nil && writer.Flush() != nil {
+		return scrapeErr
 	}
 	if err := writer.Close(); err != nil {
 		return fmt.Errorf("closing output: %w", err)
+	}
+	if scrapeErr != nil {
+		log.Info("%d results written", writer.Stats())
+		return scrapeErr
 	}
 
 	log.Success("done - %d results written", writer.Stats())
@@ -175,23 +180,51 @@ func (r *Runner) scrape(ctx context.Context) error {
 
 func (r *Runner) scrapeTargets(ctx context.Context, targets []logTarget, parser *certparser.Parser, writer *output.Writer) error {
 	failed := 0
+	var dropped int64
+	interrupted := false
 	for _, target := range targets {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx.Err() != nil {
+			interrupted = true
+			break
 		}
-		if err := r.scrapeLog(ctx, target, parser, writer); err != nil {
+		n, err := r.scrapeLog(ctx, target, parser, writer)
+		if err != nil {
 			if writer.Flush() != nil {
 				return err
 			}
+			if ctx.Err() != nil {
+				interrupted = true
+				break
+			}
 			log.Warning("error scraping %s: %v", target.url, err)
 			failed++
+			continue
 		}
+		dropped += n
 	}
 
-	if failed == len(targets) && ctx.Err() == nil {
+	if interrupted {
+		return errors.New("interrupted before the scrape finished")
+	}
+	if failed == len(targets) {
 		return fmt.Errorf("all %d logs failed", len(targets))
 	}
-	return nil
+	if len(r.opts.LogURL) == 0 {
+		return nil
+	}
+
+	missing := failed + len(r.opts.LogURL) - len(targets)
+	if dropped == 0 && missing == 0 {
+		return nil
+	}
+	var parts []string
+	if dropped > 0 {
+		parts = append(parts, fmt.Sprintf("%d entries dropped", dropped))
+	}
+	if missing > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d logs failed", missing, len(r.opts.LogURL)))
+	}
+	return fmt.Errorf("incomplete: %s", strings.Join(parts, ", "))
 }
 
 type logTarget struct {
@@ -221,7 +254,7 @@ func (r *Runner) batchSize(target logTarget) int {
 	return r.opts.BatchSize
 }
 
-func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certparser.Parser, writer *output.Writer) error {
+func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certparser.Parser, writer *output.Writer) (int64, error) {
 	logURL := target.url
 	source := r.newSource(target)
 
@@ -229,7 +262,7 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 
 	treeSize, err := source.TreeSize(ctx)
 	if err != nil {
-		return fmt.Errorf("getting STH: %w", err)
+		return 0, fmt.Errorf("getting STH: %w", err)
 	}
 
 	log.Info("tree size: %d entries", treeSize)
@@ -237,7 +270,7 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	start, end := r.calculateRange(treeSize)
 	if start >= end {
 		log.Info("no entries to process")
-		return nil
+		return 0, nil
 	}
 
 	totalEntries := end - start
@@ -248,7 +281,7 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 			start = progress.LastIndex + 1
 			if start >= end {
 				log.Info("resume: all entries already processed for this log")
-				return nil
+				return 0, nil
 			}
 			totalEntries = end - start
 			log.Info("resuming from entry %d (%d entries remaining)", start, totalEntries)
@@ -342,7 +375,8 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 
 	err = <-fetchErr
 
-	if dropped := pool.DroppedEntries(); dropped > 0 {
+	dropped := pool.DroppedEntries()
+	if dropped > 0 {
 		log.Warning("dropped %d entries due to fetch errors (%.1f%% of requested range)",
 			dropped, float64(dropped)/float64(totalEntries)*100)
 	}
@@ -352,16 +386,16 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	log.Debug("fetch stats: %s", pool.ErrorInfo())
 
 	if writeErr != nil {
-		return writeErr
+		return dropped, writeErr
 	}
 	if err != nil {
-		return err
+		return dropped, err
+	}
+	if err := ctx.Err(); err != nil {
+		return dropped, err
 	}
 	if processed.Load() == 0 {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return errors.New("no entries fetched")
+		return dropped, errors.New("no entries fetched")
 	}
 
 	elapsed := time.Since(startTime)
@@ -370,7 +404,7 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	log.Success("completed %s: %d entries in %v (%.0f entries/sec)",
 		logURL, done, elapsed.Round(time.Second), rate)
 
-	return nil
+	return dropped, nil
 }
 
 type indexTracker struct {
