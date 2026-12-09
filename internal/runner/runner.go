@@ -485,9 +485,8 @@ type monitorLog struct {
 	saveWarned bool
 }
 
-// initMonitorLogs picks where to start each log: its saved state with -resume,
-// otherwise its current tree size. A log that needs its tree size and cannot be
-// reached is left out.
+// initMonitorLogs leaves out a log whose tree size is needed and cannot be
+// reached. With -resume, a log with saved state is kept without asking it.
 func (r *Runner) initMonitorLogs(ctx context.Context, targets []logTarget) ([]monitorLog, error) {
 	seen := make(map[string]bool)
 	var unique []logTarget
@@ -613,9 +612,8 @@ func (r *Runner) monitorLogs(ctx context.Context, logs []monitorLog, parser *cer
 	return nil
 }
 
-// followLog polls one log immediately and then every interval, or without
-// waiting while it is catching up. It returns the number of entries still
-// unrecovered when ctx is done.
+// followLog polls without waiting while it is catching up. It returns the
+// number of entries still unrecovered when ctx is done.
 func (r *Runner) followLog(ctx context.Context, l monitorLog, parser *certparser.Parser, writer *output.Writer, interval time.Duration) (int64, error) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -991,7 +989,6 @@ func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 	return targets, nil
 }
 
-// addSavedLogs appends the logs that have a state file but are not selected.
 func (r *Runner) addSavedLogs(selected, all []loglist.LogWithOperator) []loglist.LogWithOperator {
 	seen := make(map[string]bool)
 	for _, l := range selected {
