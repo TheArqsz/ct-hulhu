@@ -111,7 +111,7 @@ func TestMonitorLogs_WriteErrorStopsAllLogs(t *testing.T) {
 	configureLogger(true, false, true)
 	srv := newFakeLog(t, 40, certLeafB64(t), okStatus)
 
-	writer, err := output.NewWriter(fullDevice, false, "domains", false)
+	writer, err := output.NewWriter(fullDevice, false, "domains", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

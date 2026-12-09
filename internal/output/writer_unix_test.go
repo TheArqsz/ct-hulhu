@@ -28,7 +28,7 @@ func TestWriter_AppendToFIFO(t *testing.T) {
 	}()
 
 	captureStdout(t, func() {
-		w, err := NewWriter(path, false, "domains", true)
+		w, err := NewWriter(path, false, "domains", true, true)
 		if err != nil {
 			t.Fatal(err)
 		}

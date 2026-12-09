@@ -154,7 +154,7 @@ func (r *Runner) scrape(ctx context.Context) error {
 		log.Warning("no -n, -from-end or -start: whole logs will be downloaded, use -from-end -n <count> to limit")
 	}
 
-	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields, r.opts.Resume)
+	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields, r.opts.Resume, !r.opts.NoDedup)
 	if err != nil {
 		return err
 	}
@@ -530,7 +530,7 @@ func (r *Runner) monitor(ctx context.Context) error {
 		return fmt.Errorf("no CT logs to monitor - use -lu <url> to specify a log or omit to auto-discover")
 	}
 
-	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields, r.opts.Resume)
+	writer, err := output.NewWriter(r.opts.Output, r.opts.JSON, r.opts.Fields, r.opts.Resume, !r.opts.NoDedup)
 	if err != nil {
 		return err
 	}

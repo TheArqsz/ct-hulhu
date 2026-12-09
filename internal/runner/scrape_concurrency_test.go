@@ -63,7 +63,7 @@ func newSharedHostLogs(t *testing.T, n int, treeSize int64, leaf string, respond
 func scrapeWith(t *testing.T, ctx context.Context, opts *Options, targets []logTarget) error {
 	t.Helper()
 	configureLogger(true, false, true)
-	writer, err := output.NewWriter(opts.Output, false, "domains", false)
+	writer, err := output.NewWriter(opts.Output, false, "domains", false, !opts.NoDedup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,6 +321,37 @@ func TestHostKeyAndLogLabel(t *testing.T) {
 			}
 			if got := logLabel(tc.url); got != tc.wantLabel {
 				t.Errorf("logLabel(%q) = %q, want %q", tc.url, got, tc.wantLabel)
+			}
+		})
+	}
+}
+
+func TestScrapeTargets_NoDedupPrintsRepeatedLeaves(t *testing.T) {
+	leaf := certLeafNamesB64(t, "example.com")
+	tests := []struct {
+		name    string
+		noDedup bool
+		want    int
+	}{
+		{"dedup", false, 1},
+		{"no dedup", true, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			targets := newSharedHostLogs(t, 1, 3, leaf, okStatus)
+			opts := concurrencyOptions(t)
+			opts.NoDedup = tt.noDedup
+			if err := scrapeWith(t, context.Background(), opts, targets); err != nil {
+				t.Fatal(err)
+			}
+			lines := readLinesSorted(t, opts.Output)
+			if len(lines) != tt.want {
+				t.Fatalf("got %d lines %v, want %d", len(lines), lines, tt.want)
+			}
+			for _, l := range lines {
+				if l != "example.com" {
+					t.Errorf("line = %q, want example.com", l)
+				}
 			}
 		})
 	}
