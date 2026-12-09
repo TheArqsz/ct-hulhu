@@ -247,7 +247,7 @@ OUTPUT:
   -s,  -silent                only output results (no banner, no progress)
   -v,  -verbose               verbose/debug output
   -nc, -no-color              disable color output (automatic with NO_COLOR or when stderr is not a terminal)
-  -nd, -no-dedup              print duplicate values too (no deduplication)
+  -nd, -no-dedup              print repeated values too (plain-text modes only)
 
 UPDATE:
   -up, -update                update ct-hulhu to latest version
@@ -319,16 +319,11 @@ Each log starts with one worker. Every 500 ms the pool adds one (up to `-w`) if 
 
 ### Deduplication
 
-Output is deduplicated by default. The keys depend on the output mode:
+Plain-text output (`-f domains`, `ips`, `emails`, `all`) prints each domain, IP and email value once. ct-hulhu remembers up to 10 000 000 values, about 45 bytes each. Past that it prints a warning, and newer values can repeat.
 
-| Mode | Key |
-| --- | --- |
-| Plain text | Each domain, IP and email value, so each prints once |
-| `-f certs` and `-json` | Log URL and entry index |
+`-json` and `-f certs` print each entry once and keep no record of entries, so they use no memory for deduplication. Each log entry reaches the output once per run.
 
-ct-hulhu remembers up to 1 000 000 keys. Past that it prints a warning, and newer values can repeat.
-
-`-nd` turns deduplication off and nothing is remembered. In plain text, a value still prints only once per certificate.
+`-nd` turns value deduplication off for plain-text output: a value that repeats across certificates prints again. It has no effect on `-json` or `-f certs`. Within one certificate, a value still prints only once.
 
 ### Domain filters
 
@@ -350,7 +345,8 @@ Filtering happens on your machine, so your target list is never sent anywhere.
 ## Limitations
 
 - No verification of tree heads, signatures or Merkle proofs. Treat the output as what the log served, not as proof that a certificate was logged.
-- Deduplication covers the first 1 000 000 keys only.
+- Plain-text deduplication covers the first 10 000 000 values only.
+- With `-resume`, an entry that an earlier run wrote but did not save progress for is written again.
 
 ## Contributing
 
