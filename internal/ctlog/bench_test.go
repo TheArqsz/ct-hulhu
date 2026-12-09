@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,43 +120,130 @@ func BenchmarkTiledEntries(b *testing.B) {
 	}
 }
 
+// benchBackoffUnit shrinks the 1 s retry backoff so retry waits fit a benchmark.
+// Request latency and the pool's 500 ms tick keep their real values.
+const benchBackoffUnit = 50 * time.Millisecond
+
+// tokenBucket answers 429 once a server-side request budget is spent.
+type tokenBucket struct {
+	mu     sync.Mutex
+	rate   float64
+	burst  float64
+	tokens float64
+	last   time.Time
+}
+
+func (t *tokenBucket) allow(now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.last.IsZero() {
+		t.tokens = t.burst
+	} else {
+		t.tokens = min(t.burst, t.tokens+now.Sub(t.last).Seconds()*t.rate)
+	}
+	t.last = now
+	if t.tokens < 1 {
+		return false
+	}
+	t.tokens--
+	return true
+}
+
+func dropConn(w http.ResponseWriter) {
+	if hj, ok := w.(http.Hijacker); ok {
+		if conn, _, err := hj.Hijack(); err == nil {
+			conn.Close()
+		}
+	}
+}
+
 // BenchmarkFetchRange measures one pool fetch per op against an RFC 6962 server
-// with a 50 ms round trip, the latency where ramp-up matters.
+// with a 50 ms round trip and the client's default retries (3). Each op reports
+// requests, failed responses, delivered and dropped entries.
 func BenchmarkFetchRange(b *testing.B) {
 	const (
-		latency   = 50 * time.Millisecond
-		pageSize  = 256
-		workers   = 4
-		throttled = 2
+		latency  = 50 * time.Millisecond
+		pageSize = 256
+		workers  = 4
 	)
 	cases := []struct {
-		name       string
-		entries    int64
-		throttled  bool
-		retryAfter string
+		name         string
+		entries      int64
+		clean        bool   // every entry must be delivered
+		inflight     int32  // 429 when more requests are in flight (0 = off)
+		retryAfter   string // Retry-After header on 429/503, empty to omit
+		rate         float64
+		flakyEvery   int64         // every Nth request answers 500 (0 = off)
+		dead         bool          // every request answers 503
+		outage       time.Duration // requests fail for this long after the op's first request
+		outageStatus int           // status answered during the outage, 0 drops the connection
 	}{
-		{"Delta1k", 1_000, false, ""},
-		{"Delta16k", 16_384, false, ""},
-		{"Catchup100k", 100_000, false, ""},
-		{"Throttled", 16_384, true, "0"},
-		{"ThrottledRetryAfter1", 1_000, true, "1"},
+		{name: "Delta1k", entries: 1_000, clean: true},
+		{name: "Delta16k", entries: 16_384, clean: true},
+		{name: "Catchup100k", entries: 100_000, clean: true},
+		{name: "InFlightCap2", entries: 16_384, inflight: 2},
+		{name: "InFlightCap2RetryAfter0", entries: 16_384, inflight: 2, retryAfter: "0"},
+		{name: "RateLimited20", entries: 16_384, rate: 20},
+		{name: "Flaky10pct", entries: 16_384, flakyEvery: 10},
+		{name: "Dead", entries: 1_000, dead: true},
+		// Outage durations are real seconds (3, 8, 20) scaled by benchBackoffUnit.
+		{name: "Outage3s503", entries: 4_096, outage: 3 * benchBackoffUnit, outageStatus: 503},
+		{name: "Outage8s503", entries: 4_096, outage: 8 * benchBackoffUnit, outageStatus: 503},
+		{name: "Outage20s503", entries: 4_096, outage: 20 * benchBackoffUnit, outageStatus: 503},
+		{name: "Outage8s500", entries: 4_096, outage: 8 * benchBackoffUnit, outageStatus: 500},
+		{name: "Outage8sDrop", entries: 4_096, outage: 8 * benchBackoffUnit},
 	}
 	leaf := bytes.Repeat([]byte{0x30}, 64)
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
-			var requests, rejected atomic.Int64
-			var inflight atomic.Int32
+			saved := backoffUnit
+			backoffUnit = benchBackoffUnit
+			b.Cleanup(func() { backoffUnit = saved })
+
+			var requests, failed atomic.Int64
+			var outageStart atomic.Int64
+			var inflightNow atomic.Int32
+			bucket := &tokenBucket{rate: tc.rate, burst: workers}
+			reject := func(w http.ResponseWriter, code int) {
+				failed.Add(1)
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				http.Error(w, http.StatusText(code), code)
+			}
 			srv := benchServer(b, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
-				if tc.throttled {
-					if inflight.Add(1) > throttled {
-						inflight.Add(-1)
-						rejected.Add(1)
-						w.Header().Set("Retry-After", tc.retryAfter)
-						http.Error(w, "too many requests", http.StatusTooManyRequests)
+				seq := requests.Add(1)
+				if tc.outage > 0 {
+					outageStart.CompareAndSwap(0, time.Now().UnixNano())
+					if time.Now().UnixNano() < outageStart.Load()+int64(tc.outage) {
+						if tc.outageStatus == 0 {
+							failed.Add(1)
+							dropConn(w)
+						} else {
+							reject(w, tc.outageStatus)
+						}
 						return
 					}
-					defer inflight.Add(-1)
+				}
+				if tc.dead {
+					reject(w, http.StatusServiceUnavailable)
+					return
+				}
+				if tc.inflight > 0 {
+					if inflightNow.Add(1) > tc.inflight {
+						inflightNow.Add(-1)
+						reject(w, http.StatusTooManyRequests)
+						return
+					}
+					defer inflightNow.Add(-1)
+				}
+				if tc.rate > 0 && !bucket.allow(time.Now()) {
+					reject(w, http.StatusTooManyRequests)
+					return
+				}
+				if tc.flakyEvery > 0 && seq%tc.flakyEvery == 0 {
+					reject(w, http.StatusInternalServerError)
+					return
 				}
 				q := r.URL.Query()
 				start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
@@ -172,11 +260,12 @@ func BenchmarkFetchRange(b *testing.B) {
 				}
 				json.NewEncoder(w).Encode(resp)
 			}))
-			client := NewClient(srv.URL, 30*time.Second, 0)
+			client := NewClient(srv.URL, 30*time.Second, 3)
 
 			b.ReportAllocs()
 			var delivered, dropped int64
 			for b.Loop() {
+				outageStart.Store(0)
 				pool := NewWorkerPool(client, pageSize, workers)
 				results := make(chan EntryBatch)
 				got := make(chan int64)
@@ -191,7 +280,7 @@ func BenchmarkFetchRange(b *testing.B) {
 					b.Fatal(err)
 				}
 				n := <-got
-				if !tc.throttled && n != tc.entries {
+				if tc.clean && n != tc.entries {
 					b.Fatalf("delivered %d entries, want %d", n, tc.entries)
 				}
 				delivered += n
@@ -199,8 +288,8 @@ func BenchmarkFetchRange(b *testing.B) {
 			}
 			ops := float64(b.N)
 			b.ReportMetric(float64(requests.Load())/ops, "requests/op")
-			b.ReportMetric(float64(rejected.Load())/ops, "errors/op")
-			b.ReportMetric(float64(requests.Load()-rejected.Load())/ops, "successes/op")
+			b.ReportMetric(float64(failed.Load())/ops, "errors/op")
+			b.ReportMetric(float64(requests.Load()-failed.Load())/ops, "successes/op")
 			b.ReportMetric(float64(delivered)/(float64(tc.entries)*ops), "delivered/op")
 			b.ReportMetric(float64(dropped)/ops, "dropped/op")
 		})
