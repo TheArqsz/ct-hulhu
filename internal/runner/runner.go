@@ -182,7 +182,6 @@ func (r *Runner) scrape(ctx context.Context) error {
 	return nil
 }
 
-// maxScrapeLogs caps how many logs a scrape runs at once.
 const maxScrapeLogs = 4
 
 // scrapeTargets runs each log in its own goroutine. Logs that share a host run
@@ -293,8 +292,6 @@ func acquire(ctx context.Context, sem chan struct{}) bool {
 
 func release(sem chan struct{}) { <-sem }
 
-// hostKey groups logs that share a server. Logs under one host are scraped one
-// at a time.
 func hostKey(rawURL string) string {
 	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
 		return u.Host
@@ -1001,7 +998,6 @@ func (r *Runner) probeLog(ctx context.Context, url string) (logTarget, error) {
 	return logTarget{}, fmt.Errorf("%s: no checkpoint or get-sth response (for a static-ct-api log, pass the monitoring URL shown by -ls): %w", url, lastErr)
 }
 
-// normalizeLogURL adds the https scheme to a -lu value that lacks one.
 func normalizeLogURL(u string) string {
 	switch {
 	case strings.HasPrefix(u, "https://"):
@@ -1014,12 +1010,10 @@ func normalizeLogURL(u string) string {
 	}
 }
 
-// logSet tracks log URLs by their form without a trailing slash, so one log
-// named twice is scraped once. A URL that is not a duplicate is kept as given.
+// logSet keys log URLs without a trailing slash and returns the URL first recorded
+// for the same log, so a log named twice is scraped once.
 type logSet map[string]string
 
-// add records u and returns the URL first recorded for the same log, and
-// whether u was already present.
 func (s logSet) add(u string) (first string, dup bool) {
 	key := strings.TrimSuffix(u, "/")
 	if first, ok := s[key]; ok {

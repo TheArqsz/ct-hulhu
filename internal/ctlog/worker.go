@@ -63,8 +63,7 @@ func (wp *WorkerPool) DroppedEntries() int64 {
 	return n
 }
 
-// GaveUp reports whether the pool stopped requesting after deadLogDrops batches
-// in a row were dropped, so the rest of its range was dropped without requests.
+// GaveUp reports whether the pool stopped requesting after a run of dropped batches.
 func (wp *WorkerPool) GaveUp() bool {
 	return wp.deadLog.Load()
 }
@@ -256,8 +255,6 @@ func (wp *WorkerPool) fetchWithRetry(
 	}
 }
 
-// noteTransientDrop trips the dead-log breaker after deadLogDrops batches in a row
-// are dropped for transient errors with nothing delivered in between.
 func (wp *WorkerPool) noteTransientDrop() {
 	if wp.consecutiveDrops.Add(1) >= deadLogDrops && wp.deadLog.CompareAndSwap(false, true) {
 		wp.debug("%d batches in a row failed, not requesting the rest of the range", deadLogDrops)

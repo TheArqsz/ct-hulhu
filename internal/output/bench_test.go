@@ -9,10 +9,8 @@ import (
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
 )
 
-// BenchmarkWriteResultDedup writes 200k results. In the Domains case every
-// second result repeats the previous domain, so half of the values are
-// deduplicated. In the JSON case every entry is distinct, since the writer
-// receives each entry once.
+// BenchmarkWriteResultDedup: in the Domains case half of the values repeat;
+// in the JSON case every entry is distinct.
 func BenchmarkWriteResultDedup(b *testing.B) {
 	const total = 200_000
 	repeated := make([]ctlog.CertResult, total)

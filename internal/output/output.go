@@ -24,7 +24,7 @@ type Writer struct {
 	file        *os.File
 	jsonMode    bool
 	fields      string
-	dedup       bool // remember plain-text values in values
+	dedup       bool
 	values      map[valueKey]struct{}
 	dedupLimit  int
 	dedupWarned bool
@@ -34,9 +34,8 @@ type Writer struct {
 	err         error // first failed flush or sync
 }
 
-// NewWriter returns a writer for the given output mode. Only plain-text values
-// are deduplicated: JSON and certs entries reach the writer once, so they need
-// no set. With dedup false, a value that repeats across results is printed again.
+// NewWriter returns a writer for the given output mode. Only plain-text values are
+// deduplicated, since JSON and certs entries reach the writer once.
 func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput, dedup bool) (*Writer, error) {
 	w := &Writer{
 		jsonMode: jsonMode,

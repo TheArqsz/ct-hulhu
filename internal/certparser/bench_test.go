@@ -45,8 +45,8 @@ func benchEntries(b *testing.B) []ctlog.RawEntry {
 	return entries
 }
 
-// benchFilter returns the matching domain followed by n-1 domains that never
-// occur in the leaves, so each leaf scans the whole filter list.
+// benchFilter returns the matching domain and n-1 domains that never occur in the
+// leaves. Above maxPrefilterFilters the raw-bytes prefilter is skipped.
 func benchFilter(n int) []string {
 	filter := []string{"target.example.org"}
 	for i := range n - 1 {

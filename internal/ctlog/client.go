@@ -229,12 +229,10 @@ func (c *Client) doRequest(ctx context.Context, url string) ([]byte, error) {
 	return readBody(resp)
 }
 
-// maxSizeHint bounds the buffer a declared Content-Length may reserve before
-// any body arrives; larger or missing lengths read as io.ReadAll does.
+// maxSizeHint caps the buffer a declared Content-Length may reserve before the body arrives.
 const maxSizeHint = 4 << 20
 
-// readBody sizes the buffer from Content-Length so large tiles are not regrown
-// while they are read.
+// readBody sizes the buffer from Content-Length so large tiles are not regrown.
 func readBody(resp *http.Response) ([]byte, error) {
 	body := io.LimitReader(resp.Body, maxResponseSize)
 	n := resp.ContentLength
