@@ -708,7 +708,7 @@ func (r *Runner) pollLog(
 	if newSize > p.pos {
 		log.Info("[%s] %d new entries (tree %d -> %d)",
 			logURL, newSize-p.pos, p.pos, newSize)
-		next.pos = min(newSize, p.pos+step)
+		next.pos = stepEnd(p.pos, newSize, step, int64(r.batchSize(target)))
 		pending = append(pending, ctlog.Range{Start: p.pos, End: next.pos})
 	}
 	pending = mergeRanges(pending)
@@ -733,6 +733,22 @@ func (r *Runner) pollLog(
 	next.gaps = mergeRanges(append(slices.Clone(keep), failed...))
 	fetched := countEntries(pending) - countEntries(failed)
 	return next, next.pos < newSize && fetched > 0
+}
+
+// stepEnd returns where a catch-up step from pos ends. A step cut short by
+// step is rounded down to a batch boundary so the next one does not refetch
+// the batch it split, unless that would leave no progress.
+func stepEnd(pos, newSize, step, batch int64) int64 {
+	end := pos + step
+	if end >= newSize {
+		return newSize
+	}
+	if batch > 1 {
+		if aligned := end / batch * batch; aligned > pos {
+			return aligned
+		}
+	}
+	return end
 }
 
 // takeRetry picks up to limit entries from gaps in index order, starting at from

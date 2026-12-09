@@ -339,3 +339,58 @@ func TestPollLog_UnfetchedWarningShowsFullURL(t *testing.T) {
 		t.Errorf("log output = %q, want it to contain %q", out, want)
 	}
 }
+
+func TestPollLog_StepsDoNotShareBatches(t *testing.T) {
+	r, writer := pollRunner(t)
+	r.step = 25
+	src := &pollSource{treeSize: 100}
+	target := logTarget{url: "https://log.example/"}
+
+	p := monitorPos{pos: 7}
+	var batches [][]int64
+	for range 3 {
+		before := len(src.requested())
+		p, _ = r.pollLog(context.Background(), src, target, p, true, certparser.New(nil), writer)
+		var seen []int64
+		for _, rq := range src.requested()[before:] {
+			if b := rq[0] / 10; !slices.Contains(seen, b) {
+				seen = append(seen, b)
+			}
+		}
+		batches = append(batches, seen)
+	}
+
+	for i := 1; i < len(batches); i++ {
+		for _, b := range batches[i] {
+			if slices.Contains(batches[i-1], b) {
+				t.Errorf("poll %d refetched batch %d from poll %d: %v", i, b, i-1, batches)
+			}
+		}
+	}
+}
+
+func TestStepEnd(t *testing.T) {
+	tests := []struct {
+		name                     string
+		pos, newSize, step, size int64
+		want                     int64
+	}{
+		{"aligned start", 0, 100, 25, 10, 20},
+		{"unaligned start", 7, 100, 25, 10, 30},
+		{"step smaller than batch keeps progress", 0, 100, 5, 10, 5},
+		{"step ends exactly on boundary", 10, 100, 20, 10, 30},
+		{"end at tree size is not rounded", 90, 95, 25, 10, 95},
+		{"step reaching tree size is not rounded", 70, 95, 25, 10, 95},
+		{"batch of one", 7, 100, 25, 1, 32},
+		{"zero batch", 7, 100, 25, 0, 32},
+		{"negative batch", 7, 100, 25, -4, 32},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := stepEnd(tt.pos, tt.newSize, tt.step, tt.size); got != tt.want {
+				t.Errorf("stepEnd(%d, %d, %d, %d) = %d, want %d",
+					tt.pos, tt.newSize, tt.step, tt.size, got, tt.want)
+			}
+		})
+	}
+}
