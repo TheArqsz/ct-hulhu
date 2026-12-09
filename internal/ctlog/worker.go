@@ -24,6 +24,9 @@ type WorkerPool struct {
 	successCount atomic.Int32
 	debugLog     func(format string, args ...any)
 
+	consecutiveDrops atomic.Int32
+	deadLog          atomic.Bool
+
 	mu      sync.Mutex
 	dropped []Range
 }
@@ -60,6 +63,12 @@ func (wp *WorkerPool) DroppedEntries() int64 {
 	return n
 }
 
+// GaveUp reports whether the pool stopped requesting after deadLogDrops batches
+// in a row were dropped, so the rest of its range was dropped without requests.
+func (wp *WorkerPool) GaveUp() bool {
+	return wp.deadLog.Load()
+}
+
 func (wp *WorkerPool) dropRange(r Range) {
 	wp.mu.Lock()
 	defer wp.mu.Unlock()
@@ -77,6 +86,10 @@ type workItem struct {
 }
 
 const maxItemRetries = 3
+
+// deadLogDrops is how many batches in a row may be dropped for transient errors
+// before the pool stops requesting the rest of the range.
+const deadLogDrops = 4
 
 func (wp *WorkerPool) FetchRange(ctx context.Context, start, end int64, results chan<- EntryBatch) error {
 	defer close(results)
@@ -197,6 +210,10 @@ func (wp *WorkerPool) fetchWithRetry(
 		if ctx.Err() != nil {
 			return
 		}
+		if wp.deadLog.Load() {
+			wp.dropRange(Range{Start: currentStart, End: item.end + 1})
+			return
+		}
 
 		entries, err := wp.source.Entries(ctx, currentStart, item.end)
 		if ctx.Err() != nil {
@@ -205,6 +222,7 @@ func (wp *WorkerPool) fetchWithRetry(
 
 		if err == nil && len(entries) > 0 {
 			wp.successCount.Add(1)
+			wp.consecutiveDrops.Store(0)
 			failures = 0
 			wp.debug("batch [%d-%d] fetched %d entries", currentStart, currentStart+int64(len(entries))-1, len(entries))
 			select {
@@ -225,6 +243,9 @@ func (wp *WorkerPool) fetchWithRetry(
 		if isPermanent(err) || failures > maxItemRetries {
 			wp.dropRange(Range{Start: currentStart, End: item.end + 1})
 			wp.debug("batch [%d-%d] failed, dropping: %v", currentStart, item.end, err)
+			if !isPermanent(err) {
+				wp.noteTransientDrop()
+			}
 			return
 		}
 
@@ -232,6 +253,14 @@ func (wp *WorkerPool) fetchWithRetry(
 		if sleep(ctx, retryAfter(err)) != nil {
 			return
 		}
+	}
+}
+
+// noteTransientDrop trips the dead-log breaker after deadLogDrops batches in a row
+// are dropped for transient errors with nothing delivered in between.
+func (wp *WorkerPool) noteTransientDrop() {
+	if wp.consecutiveDrops.Add(1) >= deadLogDrops && wp.deadLog.CompareAndSwap(false, true) {
+		wp.debug("%d batches in a row failed, not requesting the rest of the range", deadLogDrops)
 	}
 }
 

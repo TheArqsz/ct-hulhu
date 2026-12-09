@@ -186,12 +186,14 @@ func BenchmarkFetchRange(b *testing.B) {
 		{name: "RateLimited20", entries: 16_384, rate: 20},
 		{name: "Flaky10pct", entries: 16_384, flakyEvery: 10},
 		{name: "Dead", entries: 1_000, dead: true},
-		// Outage durations are real seconds (3, 8, 20) scaled by benchBackoffUnit.
+		// Outage durations are real seconds (3, 8, 20, 60) scaled by benchBackoffUnit.
 		{name: "Outage3s503", entries: 4_096, outage: 3 * benchBackoffUnit, outageStatus: 503},
 		{name: "Outage8s503", entries: 4_096, outage: 8 * benchBackoffUnit, outageStatus: 503},
 		{name: "Outage20s503", entries: 4_096, outage: 20 * benchBackoffUnit, outageStatus: 503},
 		{name: "Outage8s500", entries: 4_096, outage: 8 * benchBackoffUnit, outageStatus: 500},
 		{name: "Outage8sDrop", entries: 4_096, outage: 8 * benchBackoffUnit},
+		{name: "Dead100k", entries: 100_000, dead: true},
+		{name: "Outage60s503", entries: 4_096, outage: 60 * benchBackoffUnit, outageStatus: 503},
 	}
 	leaf := bytes.Repeat([]byte{0x30}, 64)
 	for _, tc := range cases {
