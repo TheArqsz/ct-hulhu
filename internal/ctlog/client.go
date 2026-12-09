@@ -65,6 +65,9 @@ func (c *Client) TreeSize(ctx context.Context) (int64, error) {
 }
 
 func (c *Client) Entries(ctx context.Context, start, end int64) ([]RawEntry, error) {
+	if end < start {
+		return nil, fmt.Errorf("entries [%d-%d]: empty range", start, end)
+	}
 	url := fmt.Sprintf("%sct/v1/get-entries?start=%d&end=%d", c.baseURL, start, end)
 
 	body, err := c.doRequestWithRetry(ctx, url)
@@ -76,7 +79,8 @@ func (c *Client) Entries(ctx context.Context, start, end int64) ([]RawEntry, err
 	if err := parseJSON(body, &resp, fmt.Sprintf("entries [%d-%d]", start, end)); err != nil {
 		return nil, err
 	}
-	return resp.Entries, nil
+	// Entries past end would be delivered again by the next batch.
+	return resp.Entries[:min(len(resp.Entries), int(end-start+1))], nil
 }
 
 func parseJSON(body []byte, target any, subject string) error {
