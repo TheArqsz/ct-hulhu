@@ -82,7 +82,7 @@ export PATH="$GOROOT/bin:$PATH"
 
 - Use Angular-style Conventional Commits: `type(scope): summary`, one logical change per commit. Types in use: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `ci`, `build`, `chore`; the scope is usually the package.
 - Keep internal planning labels (review tiers, finding IDs) out of commit messages and branch names.
-- Work on a feature branch. Do not push or tag unless asked: a push to `main` containing a `feat:` or `fix:` commit triggers a release (vet and race tests, version bump, `CHANGELOG.md`, tag, GoReleaser for linux/darwin/windows on amd64/arm64, cosign signature, build attestation).
+- Work on a feature branch. Do not push or tag unless asked: a push to `main` containing a `feat:`, `fix:` or `perf:` commit triggers a release (vet and race tests, version bump, `CHANGELOG.md`, tag, GoReleaser for linux/darwin/windows on amd64/arm64, cosign signature, build attestation).
 - `CHANGELOG.md` and `chore(release): ...` commits come from the release bot; `package.json` holds the version the release action reads. Do not hand-edit them or add a version constant; the version is injected with `-X .../internal/runner.version`.
 
 ## Local material
