@@ -1,3 +1,19 @@
+## [1.2.0](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.11...v1.2.0) (2026-12-09)
+
+
+### Features
+
+* **runner:** follow logs that have saved monitor state ([8527e09](https://github.com/TheArqsz/ct-hulhu/commit/8527e09a8d4b20e336592940b3aa37c075aa9eb3))
+* **runner:** resume monitor from its saved position ([cdfa352](https://github.com/TheArqsz/ct-hulhu/commit/cdfa352db64dc5d45951f328508f4bdc44b0ae77))
+
+
+### Bug Fixes
+
+* **output:** finish a partial line before appending ([d1b429f](https://github.com/TheArqsz/ct-hulhu/commit/d1b429f115bdead56acb4e49004149e61c6b8d93))
+* **runner:** fetch large monitor backlogs in steps ([4ce6903](https://github.com/TheArqsz/ct-hulhu/commit/4ce69039438bbb4d8499470006349c19bbb7ab33))
+* **runner:** show the full log URL in monitor messages ([fcc88c3](https://github.com/TheArqsz/ct-hulhu/commit/fcc88c31ad8d1f2dd9c2aaa0f13bf9eee5e7b083))
+* **runner:** sync resume state before renaming it ([fb1f996](https://github.com/TheArqsz/ct-hulhu/commit/fb1f996a73c76a0cc4d3166d7dd314c1528a2ec9))
+
 ## [1.1.11](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.10...v1.1.11) (2026-12-08)
 
 
