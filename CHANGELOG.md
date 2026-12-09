@@ -1,3 +1,14 @@
+## [1.2.2](https://github.com/TheArqsz/ct-hulhu/compare/v1.2.1...v1.2.2) (2026-12-09)
+
+
+### Performance Improvements
+
+* **certparser:** speed up filtering with many domains ([0c5fc38](https://github.com/TheArqsz/ct-hulhu/commit/0c5fc38f91b1704bab0f29b8ab0232bba1da499e))
+* **ctlog:** rebuild a tile's leaves in one buffer ([0501b32](https://github.com/TheArqsz/ct-hulhu/commit/0501b3294f41ef53c5723f43035a8c7019ef2f61))
+* **ctlog:** size response buffers from Content-Length ([396f7f2](https://github.com/TheArqsz/ct-hulhu/commit/396f7f2adf20a5880a9222fa649c70016b5b7903))
+* **ctlog:** stop requesting a log that keeps failing ([8033eec](https://github.com/TheArqsz/ct-hulhu/commit/8033eecdf530c5959e286e716cacec28875f9e76))
+* **runner:** scrape up to four logs concurrently ([36be6cc](https://github.com/TheArqsz/ct-hulhu/commit/36be6cc78b37d46defbe11d0ebbcb2c712e7ddc4))
+
 ## [1.2.1](https://github.com/TheArqsz/ct-hulhu/compare/v1.2.0...v1.2.1) (2026-12-09)
 
 
