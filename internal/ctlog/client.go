@@ -109,8 +109,11 @@ func (c *Client) doRequestWithRetry(ctx context.Context, url string) ([]byte, er
 	return nil, fmt.Errorf("all %d retries exhausted: %w", c.retries, lastErr)
 }
 
+// backoffUnit scales the exponential backoff; benchmarks shorten it.
+var backoffUnit = time.Second
+
 func retryDelay(attempt int, err error) time.Duration {
-	backoff := min(time.Duration(1<<uint(attempt-1))*time.Second, 30*time.Second)
+	backoff := min(time.Duration(1<<uint(attempt-1))*backoffUnit, 30*backoffUnit)
 	return max(backoff, retryAfter(err))
 }
 
