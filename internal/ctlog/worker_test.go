@@ -1,7 +1,9 @@
 package ctlog
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -718,5 +720,40 @@ func TestFetchRange_DeadLogBreakerTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFetchRange_OverReturnedEntriesDeliveredOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var start, end int64
+		fmt.Sscanf(r.URL.Query().Get("start")+" "+r.URL.Query().Get("end"), "%d %d", &start, &end)
+		var b bytes.Buffer
+		b.WriteString(`{"entries":[`)
+		for i := range end - start + 1 + 5 {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"leaf_input":"%s","extra_data":""}`, base64.StdEncoding.EncodeToString([]byte{byte(start + i)}))
+		}
+		b.WriteString(`]}`)
+		w.Write(b.Bytes())
+	}))
+	defer srv.Close()
+
+	pool := NewWorkerPool(NewClient(srv.URL, 5*time.Second, 0), 4, 2)
+	results := make(chan EntryBatch, 4)
+	seen := make(chan map[int64]int)
+	go func() { seen <- drainIndices(results) }()
+	if err := pool.FetchRange(t.Context(), 0, 20, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	got := <-seen
+	if len(got) != 20 {
+		t.Errorf("delivered %d distinct indices, want 20", len(got))
+	}
+	for i, n := range got {
+		if n != 1 {
+			t.Errorf("index %d delivered %d times, want 1", i, n)
+		}
 	}
 }

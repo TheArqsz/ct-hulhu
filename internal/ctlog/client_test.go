@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -345,5 +346,53 @@ func TestSetRateLimit_WaitRespectsContext(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed >= time.Second {
 		t.Errorf("second TreeSize took %v, want it to stop at the context deadline", elapsed)
+	}
+}
+
+func TestEntries_DiscardsEntriesPastEnd(t *testing.T) {
+	const extra = 3
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var start, end int64
+		fmt.Sscanf(r.URL.Query().Get("start")+" "+r.URL.Query().Get("end"), "%d %d", &start, &end)
+		var b bytes.Buffer
+		b.WriteString(`{"entries":[`)
+		for i := range end - start + 1 + extra {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"leaf_input":"%s","extra_data":""}`, base64.StdEncoding.EncodeToString([]byte{byte(start + i)}))
+		}
+		b.WriteString(`]}`)
+		w.Write(b.Bytes())
+	}))
+	defer srv.Close()
+
+	tests := []struct {
+		name       string
+		start, end int64
+		want       int
+	}{
+		{"single entry", 7, 7, 1},
+		{"range", 10, 19, 10},
+		{"from zero", 0, 3, 4},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := NewClient(srv.URL, 5*time.Second, 0)
+			entries, err := client.Entries(t.Context(), tt.start, tt.end)
+			if err != nil {
+				t.Fatalf("Entries() error: %v", err)
+			}
+			if len(entries) != tt.want {
+				t.Errorf("got %d entries, want %d", len(entries), tt.want)
+			}
+		})
+	}
+}
+
+func TestEntries_EmptyRangeIsError(t *testing.T) {
+	client := NewClient("http://unused.invalid/", 5*time.Second, 0)
+	if _, err := client.Entries(t.Context(), 5, 4); err == nil {
+		t.Fatal("Entries(5, 4) returned no error")
 	}
 }
