@@ -62,6 +62,9 @@ func benchFragments(b testing.TB) [][]byte {
 
 type benchLog struct {
 	url      string
+	frags    [][]byte
+	treeSize int64
+	pageCap  int64
 	served   atomic.Int64
 	requests atomic.Int64
 }
@@ -70,41 +73,72 @@ type benchLog struct {
 // response; 0 means no limit.
 func newBenchLog(b testing.TB, frags [][]byte, treeSize, pageCap int64) *benchLog {
 	b.Helper()
-	l := &benchLog{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ct/v1/get-sth" {
-			fmt.Fprintf(w, `{"tree_size":%d}`, treeSize)
-			return
-		}
-		q := r.URL.Query()
-		start, err1 := strconv.ParseInt(q.Get("start"), 10, 64)
-		end, err2 := strconv.ParseInt(q.Get("end"), 10, 64)
-		if err1 != nil || err2 != nil {
-			http.Error(w, "start and end must be integers", http.StatusBadRequest)
-			return
-		}
-		end = min(end, treeSize-1)
-		if pageCap > 0 {
-			end = min(end, start+pageCap-1)
-		}
-		time.Sleep(benchRTT)
-
-		var buf bytes.Buffer
-		buf.WriteString(`{"entries":[`)
-		for i := start; i <= end; i++ {
-			if i > start {
-				buf.WriteByte(',')
-			}
-			buf.Write(frags[i%int64(len(frags))])
-		}
-		buf.WriteString("]}")
-		l.served.Add(end - start + 1)
-		l.requests.Add(1)
-		w.Write(buf.Bytes())
-	}))
+	l := &benchLog{frags: frags, treeSize: treeSize, pageCap: pageCap}
+	srv := httptest.NewServer(l)
 	b.Cleanup(srv.Close)
 	l.url = srv.URL
 	return l
+}
+
+func (l *benchLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/ct/v1/get-sth" {
+		fmt.Fprintf(w, `{"tree_size":%d}`, l.treeSize)
+		return
+	}
+	q := r.URL.Query()
+	start, err1 := strconv.ParseInt(q.Get("start"), 10, 64)
+	end, err2 := strconv.ParseInt(q.Get("end"), 10, 64)
+	if err1 != nil || err2 != nil {
+		http.Error(w, "start and end must be integers", http.StatusBadRequest)
+		return
+	}
+	end = min(end, l.treeSize-1)
+	if l.pageCap > 0 {
+		end = min(end, start+l.pageCap-1)
+	}
+	time.Sleep(benchRTT)
+
+	var buf bytes.Buffer
+	buf.WriteString(`{"entries":[`)
+	for i := start; i <= end; i++ {
+		if i > start {
+			buf.WriteByte(',')
+		}
+		buf.Write(l.frags[i%int64(len(l.frags))])
+	}
+	buf.WriteString("]}")
+	l.served.Add(end - start + 1)
+	l.requests.Add(1)
+	w.Write(buf.Bytes())
+}
+
+// newBenchTargets serves n logs. With sharedHost they are paths on one server,
+// so they have the same url.Host.
+func newBenchTargets(b testing.TB, frags [][]byte, n int, treeSize, pageCap int64, sharedHost bool) ([]logTarget, []*benchLog) {
+	b.Helper()
+	targets := make([]logTarget, n)
+	logs := make([]*benchLog, n)
+	if !sharedHost {
+		for i := range logs {
+			logs[i] = newBenchLog(b, frags, treeSize, pageCap)
+			targets[i] = logTarget{url: logs[i].url}
+		}
+		return targets, logs
+	}
+
+	mux := http.NewServeMux()
+	for i := range logs {
+		logs[i] = &benchLog{frags: frags, treeSize: treeSize, pageCap: pageCap}
+		prefix := "/log" + strconv.Itoa(i)
+		mux.Handle(prefix+"/", http.StripPrefix(prefix, logs[i]))
+	}
+	srv := httptest.NewServer(mux)
+	b.Cleanup(srv.Close)
+	for i := range targets {
+		targets[i] = logTarget{url: srv.URL + "/log" + strconv.Itoa(i)}
+		logs[i].url = targets[i].url
+	}
+	return targets, logs
 }
 
 func openDevNull(b testing.TB) *os.File {
@@ -137,25 +171,23 @@ func benchRunner(b testing.TB) *Runner {
 func BenchmarkScrape(b *testing.B) {
 	frags := benchFragments(b)
 	cases := []struct {
-		name    string
-		logs    int
-		entries int64
-		pageCap int64
+		name       string
+		logs       int
+		entries    int64
+		pageCap    int64
+		sharedHost bool
 	}{
-		{"OneLog100k", 1, 100_000, 0},
-		{"FourLogs25k", 4, 25_000, 0},
-		{"ShortPages32", 1, 25_000, 32},
+		{"OneLog100k", 1, 100_000, 0, false},
+		{"FourLogs25k", 4, 25_000, 0, false},
+		{"EightLogs12k", 8, 12_500, 0, false},
+		{"SharedHost4x25k", 4, 25_000, 0, true},
+		{"ShortPages32", 1, 25_000, 32, false},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
 			configureLogger(true, false, true)
 			devNull := openDevNull(b)
-			targets := make([]logTarget, tc.logs)
-			logs := make([]*benchLog, tc.logs)
-			for i := range logs {
-				logs[i] = newBenchLog(b, frags, tc.entries, tc.pageCap)
-				targets[i] = logTarget{url: logs[i].url}
-			}
+			targets, logs := newBenchTargets(b, frags, tc.logs, tc.entries, tc.pageCap, tc.sharedHost)
 			r := benchRunner(b)
 			parser := certparser.New(nil)
 			want := int64(tc.logs) * tc.entries

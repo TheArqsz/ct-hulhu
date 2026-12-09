@@ -33,14 +33,21 @@ func requireDevFull(t *testing.T) {
 
 func certLeafB64(t *testing.T) string {
 	t.Helper()
+	return certLeafNamesB64(t, "example.com")
+}
+
+// certLeafNamesB64 returns a base64 MerkleTreeLeaf holding a certificate for
+// names, the first of which is the common name.
+func certLeafNamesB64(t *testing.T, names ...string) string {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "example.com"},
-		DNSNames:     []string{"example.com"},
+		Subject:      pkix.Name{CommonName: names[0]},
+		DNSNames:     names,
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
 	}
