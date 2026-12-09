@@ -158,7 +158,7 @@ LOG SELECTION:
        -log-state string      filter logs by state: usable/readonly/retired/qualified/all (default: usable)
 
 SCRAPING:
-  -w,  -workers int           concurrent fetch workers, per log with -m (default: 4)
+  -w,  -workers int           concurrent fetch workers, per log (default: 4)
   -pw, -parse-workers int     concurrent parse workers, 0 = auto (default: 0)
   -bs, -batch-size int        entries per request (default: 256)
   -rl, -rate-limit int        max requests/sec per log, 0 = unlimited (default: 0)
@@ -223,6 +223,10 @@ Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs ret
 6. Full [X.509](https://datatracker.ietf.org/doc/html/rfc5280) parse extracts Subject CN, DNS SANs, IP SANs, email SANs, issuer, serial, validity
 7. Domain matching supports exact, subdomain (`.example.com` matches `sub.example.com`) and wildcard certs (`*.example.com`). IP filters match IP SANs, and internationalised names are converted to punycode before matching
 8. Output is deduplicated (by value in plain text, by log entry in JSON) and streamed to stdout/file
+
+### Concurrent logs
+
+A scrape runs up to 4 logs at once. Logs on the same host (same hostname and port) run one at a time, so requests to one server are never multiplied and `-rl` keeps its meaning. Each log uses its own `-w` workers, so the number of connections is up to 4 times `-w` when logs sit on different hosts. Each log writes its own resume state, and entries from different logs can interleave in the output. Lines are whole, and the set of results is the same as scraping the logs one by one.
 
 ### Adaptive concurrency
 

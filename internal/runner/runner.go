@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -181,31 +182,76 @@ func (r *Runner) scrape(ctx context.Context) error {
 	return nil
 }
 
+// maxScrapeLogs caps how many logs a scrape runs at once.
+const maxScrapeLogs = 4
+
+// scrapeTargets runs each log in its own goroutine. Logs that share a host run
+// one at a time, so -rl and the connection count hold per host. A write
+// failure cancels the others and is returned.
 func (r *Runner) scrapeTargets(ctx context.Context, targets []logTarget, parser *certparser.Parser, writer *output.Writer) error {
-	failed := 0
-	var dropped int64
-	interrupted := false
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	hostSems := make(map[string]chan struct{})
 	for _, target := range targets {
-		if ctx.Err() != nil {
-			interrupted = true
-			break
-		}
-		n, err := r.scrapeLog(ctx, target, parser, writer)
-		if err != nil {
-			if writer.Flush() != nil {
-				return err
+		hostSems[hostKey(target.url)] = make(chan struct{}, 1)
+	}
+	slots := make(chan struct{}, maxScrapeLogs)
+
+	var (
+		mu          sync.Mutex
+		wg          sync.WaitGroup
+		failed      int
+		dropped     int64
+		interrupted bool
+		writeErr    error
+	)
+	for _, target := range targets {
+		hostSem := hostSems[hostKey(target.url)]
+		wg.Go(func() {
+			if !acquire(ctx, hostSem) {
+				mu.Lock()
+				interrupted = true
+				mu.Unlock()
+				return
+			}
+			defer release(hostSem)
+			if !acquire(ctx, slots) {
+				mu.Lock()
+				interrupted = true
+				mu.Unlock()
+				return
+			}
+			defer release(slots)
+
+			n, err := r.scrapeLog(ctx, target, parser, writer)
+
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				dropped += n
+				return
+			}
+			if werr := writer.Flush(); werr != nil {
+				if writeErr == nil {
+					writeErr = fmt.Errorf("writing output: %w", werr)
+					cancel()
+				}
+				return
 			}
 			if ctx.Err() != nil {
 				interrupted = true
-				break
+				return
 			}
 			log.Warning("error scraping %s: %v", target.url, err)
 			failed++
-			continue
-		}
-		dropped += n
+		})
 	}
+	wg.Wait()
 
+	if writeErr != nil {
+		return writeErr
+	}
 	if interrupted {
 		return errors.New("interrupted before the scrape finished")
 	}
@@ -228,6 +274,37 @@ func (r *Runner) scrapeTargets(ctx context.Context, targets []logTarget, parser 
 		parts = append(parts, fmt.Sprintf("%d of %d logs failed", missing, len(r.opts.LogURL)))
 	}
 	return fmt.Errorf("incomplete: %s", strings.Join(parts, ", "))
+}
+
+// acquire takes a slot from sem unless ctx is done first. A cancelled ctx is
+// checked even when a slot is free, as select picks among ready cases at random.
+func acquire(ctx context.Context, sem chan struct{}) bool {
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	if ctx.Err() != nil {
+		<-sem
+		return false
+	}
+	return true
+}
+
+func release(sem chan struct{}) { <-sem }
+
+// hostKey groups logs that share a server. Logs under one host are scraped one
+// at a time.
+func hostKey(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return rawURL
+}
+
+// logLabel names a log in its progress lines, e.g. ct.example/logs/a.
+func logLabel(rawURL string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(rawURL, "https://"), "http://"), "/")
 }
 
 type logTarget struct {
@@ -259,6 +336,7 @@ func (r *Runner) batchSize(target logTarget) int {
 
 func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certparser.Parser, writer *output.Writer) (int64, error) {
 	logURL := target.url
+	label := logLabel(logURL)
 	source := r.newSource(target)
 
 	log.Info("connecting to %s", logURL)
@@ -268,11 +346,11 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 		return 0, fmt.Errorf("getting STH: %w", err)
 	}
 
-	log.Info("tree size: %d entries", treeSize)
+	log.Info("[%s] tree size: %d entries", label, treeSize)
 
 	start, end := r.calculateRange(treeSize)
 	if start >= end {
-		log.Info("no entries to process")
+		log.Info("[%s] no entries to process", label)
 		return 0, nil
 	}
 
@@ -283,18 +361,18 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 		if progress != nil && progress.LastIndex >= start {
 			start = progress.LastIndex + 1
 			if start >= end {
-				log.Info("resume: all entries already processed for this log")
+				log.Info("[%s] resume: all entries already processed", label)
 				return 0, nil
 			}
 			totalEntries = end - start
-			log.Info("resuming from entry %d (%d entries remaining)", start, totalEntries)
+			log.Info("[%s] resuming from entry %d (%d entries remaining)", label, start, totalEntries)
 		} else {
-			log.Info("resume: no saved state found for this log, starting fresh")
+			log.Info("[%s] resume: no saved state found, starting fresh", label)
 		}
 	}
 
-	log.Info("scraping entries %d to %d (%d entries) with %d workers",
-		start, end-1, totalEntries, r.opts.Workers)
+	log.Info("[%s] scraping entries %d to %d (%d entries) with %d workers",
+		label, start, end-1, totalEntries, r.opts.Workers)
 
 	pool := ctlog.NewWorkerPool(source, r.batchSize(target), r.opts.Workers)
 	pool.SetDebugLog(log.Debug)
@@ -323,8 +401,8 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 				elapsed := time.Since(startTime)
 				rate := float64(done) / elapsed.Seconds()
 				pct := float64(done) / float64(totalEntries) * 100
-				log.Info("progress: %d/%d (%.1f%%) - %.0f entries/sec - %d results",
-					done, totalEntries, pct, rate, writer.Stats())
+				log.Info("[%s] progress: %d/%d (%.1f%%) - %.0f entries/sec - %d results",
+					label, done, totalEntries, pct, rate, writer.Stats())
 			}
 		}
 	}()
@@ -373,15 +451,15 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	}
 
 	if r.opts.Resume && r.saveTracked(logURL, treeSize, tracker) {
-		log.Info("resume state saved to %s", r.stateFilePath(logURL))
+		log.Info("[%s] resume state saved to %s", label, r.stateFilePath(logURL))
 	}
 
 	err = <-fetchErr
 
 	dropped := pool.DroppedEntries()
 	if dropped > 0 {
-		log.Warning("dropped %d entries due to fetch errors (%.1f%% of requested range)",
-			dropped, float64(dropped)/float64(totalEntries)*100)
+		log.Warning("[%s] dropped %d entries due to fetch errors (%.1f%% of requested range)",
+			label, dropped, float64(dropped)/float64(totalEntries)*100)
 	}
 	if parseFailed > 0 {
 		log.Warning("failed to parse %d entries from %s", parseFailed, logURL)
@@ -404,8 +482,8 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 	elapsed := time.Since(startTime)
 	done := processed.Load()
 	rate := float64(done) / elapsed.Seconds()
-	log.Success("completed %s: %d entries in %v (%.0f entries/sec)",
-		logURL, done, elapsed.Round(time.Second), rate)
+	log.Success("[%s] completed: %d entries in %v (%.0f entries/sec)",
+		label, done, elapsed.Round(time.Second), rate)
 
 	return dropped, nil
 }

@@ -9,12 +9,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
-	"errors"
 	"math/big"
 	"net/http"
 	"os"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -95,35 +92,5 @@ func TestScrapeLog_WriteErrorKeepsResumeState(t *testing.T) {
 	p := seed.loadProgress(srv.srv.URL)
 	if p == nil || p.LastIndex != 5 {
 		t.Errorf("progress after write failure = %+v, want LastIndex 5", p)
-	}
-}
-
-func TestScrapeTargets_WriteErrorStopsBeforeNextLog(t *testing.T) {
-	requireDevFull(t)
-	configureLogger(true, false, true)
-	first := newFakeLog(t, 40, certLeafB64(t), okStatus)
-	second := newFakeLog(t, 40, certLeafB64(t), okStatus)
-
-	writer, err := output.NewWriter(fullDevice, false, "domains", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-
-	r := New(&Options{
-		Start:     -1,
-		Timeout:   5,
-		BatchSize: 10,
-		Workers:   4,
-		StateDir:  t.TempDir(),
-		Output:    fullDevice,
-	})
-	targets := []logTarget{{url: first.srv.URL}, {url: second.srv.URL}}
-	err = r.scrapeTargets(context.Background(), targets, certparser.New(nil), writer)
-	if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "writing output") {
-		t.Errorf("scrapeTargets() = %v, want a writing output error wrapping ENOSPC", err)
-	}
-	if n := len(second.requestedStarts()); n != 0 {
-		t.Errorf("second log got %d get-entries requests, want 0", n)
 	}
 }
