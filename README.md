@@ -77,7 +77,17 @@ ct-hulhu -ls -log-state all
 ct-hulhu -ls -json
 ```
 
-`-log-state` accepts `usable`, `readonly`, `retired`, `qualified` or `all`. The default is `usable`.
+`-log-state` picks logs by their state in Google's log list. It applies to `-ls` and to a run without `-lu`. A log given with `-lu` is used whatever its state.
+
+| State | Meaning | New entries |
+| --- | --- | --- |
+| `usable` (default) | Recognised by Chrome and safe for certificate authorities to log to. | Yes |
+| `qualified` | Accepted into Chrome, but not yet known to all Chrome versions. | Yes |
+| `readonly` | Closed to new certificates. Old entries can still be scraped. | No |
+| `retired` | No longer relied on for new certificates. It may be unreliable or offline. | Do not count on it |
+| `all` | Every log in the list, including pending and rejected ones. | Depends on the log |
+
+See Chrome's [log lifecycle](https://googlechrome.github.io/CertificateTransparency/log_states.html) for the full definitions.
 
 ### Scrape a log
 
