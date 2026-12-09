@@ -97,17 +97,17 @@ See Chrome's [log lifecycle](https://googlechrome.github.io/CertificateTranspare
 ### Scrape a log
 
 ```bash
-# Last 10,000 entries of one log, filtered to example.com
+# Last 10 000 entries of one log, filtered to example.com
 ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -d example.com -from-end -n 10000
 
-# First 50,000 entries, all names, JSON output
+# First 50 000 entries, all names, JSON output
 ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -n 50000 -json
 ```
 
 By default a scrape reads the **whole log**, which can be billions of entries. Narrow it with:
 
-- `-n 5000`: read 5,000 entries, from the beginning of the log
-- `-from-end`: read the newest entries (10,000 unless you set `-n`)
+- `-n 5000`: read 5 000 entries, from the beginning of the log
+- `-from-end`: read the newest entries (10 000 unless you set `-n`)
 - `-start 1000000`: begin at that index (ignored when both `-from-end` and `-n` are set)
 
 For a tiled (static-ct-api) log, pass the monitoring URL shown by `-ls`, not the submission URL. Each `-lu` URL is probed for both log types.
@@ -133,7 +133,7 @@ ct-hulhu -m -d example.com -pi 5 -silent
 ct-hulhu -m -d example.com -silent | httpx -silent | nuclei -t cves/
 ```
 
-A monitor starts at the current end of each log, so it does not read old entries. Every `-pi` seconds it fetches what is new. Logs are polled independently, so a slow one does not hold up the rest. Entries it cannot fetch are retried on later polls. A large backlog is read 100,000 entries at a time, saving the position after each step.
+A monitor starts at the current end of each log, so it does not read old entries. Every `-pi` seconds it fetches what is new. Logs are polled independently, so a slow one does not hold up the rest. Entries it cannot fetch are retried on later polls. A large backlog is read 100 000 entries at a time, saving the position after each step.
 
 The position in each log is saved in `-state-dir`. Add `-resume` to carry on from it:
 
@@ -267,7 +267,7 @@ CT logs have two different read APIs. ct-hulhu speaks both and parses the entrie
 - [**RFC 6962**](https://datatracker.ietf.org/doc/html/rfc6962) is the original API, answered by a live server: `get-sth` returns the tree size and `get-entries?start=N&end=M` returns entries.
 - [**static-ct-api**](https://c2sp.org/static-ct-api) serves static files: `checkpoint` holds the tree size and `tile/data/<N>` holds 256 entries. An unfinished tile is at `tile/data/<N>.p/<W>`, where `W` is its entry count. If that returns 404, ct-hulhu fetches the full tile.
 
-[Chrome's log policy](https://googlechrome.github.io/CertificateTransparency/log_policy.html) requires logs applying for inclusion to conform to static-ct-api. It allows RFC 6962 only for logs that applied before January 1, 2027.
+[Chrome's log policy](https://googlechrome.github.io/CertificateTransparency/log_policy.html) requires logs applying for inclusion to conform to static-ct-api. It allows RFC 6962 only for logs that applied before 1 January 2027.
 
 ### Scrape pipeline
 
@@ -326,7 +326,7 @@ Output is deduplicated by default. The keys depend on the output mode:
 | Plain text | Each domain, IP and email value, so each prints once |
 | `-f certs` and `-json` | Log URL and entry index |
 
-ct-hulhu remembers up to 1,000,000 keys. Past that it prints a warning, and newer values can repeat.
+ct-hulhu remembers up to 1 000 000 keys. Past that it prints a warning, and newer values can repeat.
 
 `-nd` turns deduplication off and nothing is remembered. In plain text, a value still prints only once per certificate.
 
@@ -350,7 +350,7 @@ Filtering happens on your machine, so your target list is never sent anywhere.
 ## Limitations
 
 - No verification of tree heads, signatures or Merkle proofs. Treat the output as what the log served, not as proof that a certificate was logged.
-- Deduplication covers the first 1,000,000 keys only.
+- Deduplication covers the first 1 000 000 keys only.
 
 ## Contributing
 
