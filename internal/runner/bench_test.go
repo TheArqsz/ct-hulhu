@@ -157,7 +157,7 @@ func newBenchWriter(b testing.TB, devNull *os.File) *output.Writer {
 	stdout := os.Stdout
 	os.Stdout = devNull
 	defer func() { os.Stdout = stdout }()
-	w, err := output.NewWriter("", false, "domains", false)
+	w, err := output.NewWriter("", false, "domains", false, true)
 	if err != nil {
 		b.Fatal(err)
 	}

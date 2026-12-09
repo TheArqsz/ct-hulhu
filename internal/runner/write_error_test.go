@@ -70,7 +70,7 @@ func TestScrapeLog_WriteErrorKeepsResumeState(t *testing.T) {
 	seed := &Runner{opts: &Options{StateDir: stateDir}}
 	seed.saveProgress(srv.srv.URL, 40, 5, 6)
 
-	writer, err := output.NewWriter(fullDevice, false, "domains", true)
+	writer, err := output.NewWriter(fullDevice, false, "domains", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,16 +23,23 @@ type Writer struct {
 	jsonMode    bool
 	fields      string
 	seen        map[string]struct{}
+	record      map[string]struct{} // values printed for the current result, only without dedup
 	dedupWarned bool
 	written     int
 	err         error // first failed flush or sync
 }
 
-func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput bool) (*Writer, error) {
+// NewWriter returns a writer for the given output mode. With dedup false it
+// keeps no seen set, so a value that repeats across results is printed again.
+func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput, dedup bool) (*Writer, error) {
 	w := &Writer{
 		jsonMode: jsonMode,
 		fields:   fields,
-		seen:     make(map[string]struct{}),
+	}
+	if dedup {
+		w.seen = make(map[string]struct{})
+	} else {
+		w.record = make(map[string]struct{})
 	}
 
 	if outputPath != "" {
@@ -91,6 +98,9 @@ func (w *Writer) WriteResult(result *ctlog.CertResult) {
 		w.writeJSON(result)
 		return
 	}
+	if w.seen == nil {
+		clear(w.record)
+	}
 
 	switch w.fields {
 	case "domains":
@@ -112,20 +122,38 @@ func (w *Writer) WriteResult(result *ctlog.CertResult) {
 
 func (w *Writer) writeUnique(prefix string, items []string, sanitize bool) {
 	for _, item := range items {
-		key := prefix + item
-		if _, exists := w.seen[key]; exists {
-			continue
-		}
-		w.checkDedupLimit()
-		if len(w.seen) < maxDedup {
-			w.seen[key] = struct{}{}
-		}
-		if sanitize {
-			item = Sanitize(item)
+		if w.seen != nil {
+			if !w.markSeen(prefix + item) {
+				continue
+			}
+			if sanitize {
+				item = Sanitize(item)
+			}
+		} else {
+			if sanitize {
+				item = Sanitize(item)
+			}
+			if _, dup := w.record[item]; dup {
+				continue
+			}
+			w.record[item] = struct{}{}
 		}
 		fmt.Fprintln(w.bw, item)
 		w.written++
 	}
+}
+
+// markSeen records key and reports whether it was new. Keys past maxDedup are
+// not recorded, so their duplicates print again.
+func (w *Writer) markSeen(key string) bool {
+	if _, exists := w.seen[key]; exists {
+		return false
+	}
+	w.checkDedupLimit()
+	if len(w.seen) < maxDedup {
+		w.seen[key] = struct{}{}
+	}
+	return true
 }
 
 func (w *Writer) writeDomains(result *ctlog.CertResult) {
@@ -139,13 +167,8 @@ func (w *Writer) writeIPs(result *ctlog.CertResult)    { w.writeUnique("i:", res
 func (w *Writer) writeEmails(result *ctlog.CertResult) { w.writeUnique("e:", result.Emails, true) }
 
 func (w *Writer) writeCertLine(result *ctlog.CertResult) {
-	key := fmt.Sprintf("c:%s:%d", result.LogURL, result.Index)
-	if _, exists := w.seen[key]; exists {
+	if w.seen != nil && !w.markSeen(fmt.Sprintf("c:%s:%d", result.LogURL, result.Index)) {
 		return
-	}
-	w.checkDedupLimit()
-	if len(w.seen) < maxDedup {
-		w.seen[key] = struct{}{}
 	}
 
 	domains := Sanitize(strings.Join(result.Domains, ","))
@@ -173,13 +196,8 @@ type JSONResult struct {
 }
 
 func (w *Writer) writeJSON(result *ctlog.CertResult) {
-	key := fmt.Sprintf("j:%s:%d", result.LogURL, result.Index)
-	if _, exists := w.seen[key]; exists {
+	if w.seen != nil && !w.markSeen(fmt.Sprintf("j:%s:%d", result.LogURL, result.Index)) {
 		return
-	}
-	w.checkDedupLimit()
-	if len(w.seen) < maxDedup {
-		w.seen[key] = struct{}{}
 	}
 
 	jr := JSONResult{

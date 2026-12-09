@@ -34,7 +34,7 @@ func TestScrapeLog_TiledTargetReadsTiles(t *testing.T) {
 	defer srv.Close()
 
 	outPath := filepath.Join(t.TempDir(), "out.txt")
-	writer, err := output.NewWriter(outPath, false, "domains", false)
+	writer, err := output.NewWriter(outPath, false, "domains", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}

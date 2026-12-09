@@ -399,7 +399,7 @@ func TestGetVersion_StripsVPrefix(t *testing.T) {
 }
 
 func TestParseBatch_CountsParseFailures(t *testing.T) {
-	writer, err := output.NewWriter(filepath.Join(t.TempDir(), "out.txt"), false, "domains", false)
+	writer, err := output.NewWriter(filepath.Join(t.TempDir(), "out.txt"), false, "domains", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +477,7 @@ func scrapeFakeLog(t *testing.T, logURL, stateDir string) error {
 		StateDir:  stateDir,
 		Output:    outPath,
 	}
-	writer, err := output.NewWriter(outPath, false, "domains", false)
+	writer, err := output.NewWriter(outPath, false, "domains", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func scrapeFakeTargets(t *testing.T, ctx context.Context, named bool, targets ..
 	t.Helper()
 	configureLogger(true, false, true)
 	outPath := filepath.Join(t.TempDir(), "out.txt")
-	writer, err := output.NewWriter(outPath, false, "domains", false)
+	writer, err := output.NewWriter(outPath, false, "domains", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,7 +620,7 @@ func TestScrapeTargets_SkippedNamedLogIsIncomplete(t *testing.T) {
 	configureLogger(true, false, true)
 	srv := newFakeCTLog(t, 40, func(start, end int64) int { return http.StatusOK })
 	outPath := filepath.Join(t.TempDir(), "out.txt")
-	writer, err := output.NewWriter(outPath, false, "domains", false)
+	writer, err := output.NewWriter(outPath, false, "domains", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
