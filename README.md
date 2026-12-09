@@ -110,7 +110,7 @@ By default a scrape reads the **whole log**, which can be billions of entries. N
 - `-from-end`: read the newest entries (10 000 unless you set `-n`)
 - `-start 1000000`: begin at that index (ignored when both `-from-end` and `-n` are set)
 
-For a tiled (static-ct-api) log, pass the monitoring URL shown by `-ls`, not the submission URL. Each `-lu` URL is probed for both log types.
+For a tiled (static-ct-api) log, pass the monitoring URL shown by `-ls`, not the submission URL. Each `-lu` URL is probed for both log types. A URL that names a log already given, with or without the trailing slash or `http://`, is skipped with a warning, so each log is scraped once.
 
 Without `-lu`, `ct-hulhu` reads Google's log list and scrapes every log that matches `-log-state`:
 

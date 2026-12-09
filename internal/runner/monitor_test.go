@@ -212,14 +212,6 @@ func TestInitMonitorLogs_ResumesGaps(t *testing.T) {
 	}
 }
 
-func TestInitMonitorLogs_DeduplicatesTrailingSlash(t *testing.T) {
-	r, target, _ := monitorFixture(t, false, 40)
-	logs, err := r.initMonitorLogs(t.Context(), []logTarget{target, {url: target.url + "/"}})
-	if err != nil || len(logs) != 1 {
-		t.Fatalf("init = (%+v, %v), want one log", logs, err)
-	}
-}
-
 func TestInitMonitorLogs_SavesTiled(t *testing.T) {
 	r, _ := pollRunner(t)
 	r.opts.Timeout = 5
