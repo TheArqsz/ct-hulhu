@@ -1,3 +1,10 @@
+## [1.2.1](https://github.com/TheArqsz/ct-hulhu/compare/v1.2.0...v1.2.1) (2026-12-09)
+
+
+### Performance Improvements
+
+* **runner:** end monitor steps on a batch boundary ([f49dd69](https://github.com/TheArqsz/ct-hulhu/commit/f49dd692e1def4af03f271dc25c2555d8b9a4d15))
+
 ## [1.2.0](https://github.com/TheArqsz/ct-hulhu/compare/v1.1.11...v1.2.0) (2026-12-09)
 
 
