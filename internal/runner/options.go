@@ -121,8 +121,8 @@ func ParseOptions() *Options {
 	flag.BoolVar(&opts.Verbose, "verbose", false, "verbose output")
 	flag.BoolVar(&opts.NoColor, "nc", false, "disable color output")
 	flag.BoolVar(&opts.NoColor, "no-color", false, "disable color output")
-	flag.BoolVar(&opts.NoDedup, "nd", false, "print duplicate values too (no deduplication)")
-	flag.BoolVar(&opts.NoDedup, "no-dedup", false, "print duplicate values too (no deduplication)")
+	flag.BoolVar(&opts.NoDedup, "nd", false, "print repeated values too (plain-text modes only)")
+	flag.BoolVar(&opts.NoDedup, "no-dedup", false, "print repeated values too (plain-text modes only)")
 
 	flag.BoolVar(&opts.Monitor, "monitor", false, "continuous monitoring mode - watch for new entries")
 	flag.BoolVar(&opts.Monitor, "m", false, "continuous monitoring mode - watch for new entries")
@@ -258,7 +258,7 @@ func printFlags() {
 	fmt.Fprintf(w, "  -s, -silent                 only output results (no banner, no progress)\n")
 	fmt.Fprintf(w, "  -v, -verbose                verbose/debug output\n")
 	fmt.Fprintf(w, "  -nc, -no-color              disable color output (automatic with NO_COLOR or when stderr is not a terminal)\n")
-	fmt.Fprintf(w, "  -nd, -no-dedup              print duplicate values too (no deduplication)\n")
+	fmt.Fprintf(w, "  -nd, -no-dedup              print repeated values too (plain-text modes only)\n")
 
 	fmt.Fprintf(w, "\nUPDATE:\n")
 	fmt.Fprintf(w, "  -up, -update                update ct-hulhu to latest version\n")

@@ -44,8 +44,8 @@ func TestWriter_NoDedupPrintsRepeats(t *testing.T) {
 			if got, want := len(nonEmptyLines(string(data))), 2*tt.perWrite; got != want {
 				t.Errorf("got %d lines, want %d", got, want)
 			}
-			if w.seen != nil {
-				t.Errorf("seen map allocated with dedup off")
+			if w.dedup {
+				t.Errorf("dedup enabled with dedup off")
 			}
 			if w.Stats() != 2*tt.perWrite {
 				t.Errorf("Stats() = %d, want %d", w.Stats(), 2*tt.perWrite)
@@ -140,7 +140,7 @@ func TestWriter_DedupStillOnByDefault(t *testing.T) {
 	if got := w.Stats(); got != 1 {
 		t.Errorf("Stats() = %d, want 1", got)
 	}
-	if len(w.seen) != 1 {
-		t.Errorf("len(seen) = %d, want 1", len(w.seen))
+	if len(w.values) != 1 {
+		t.Errorf("len(values) = %d, want 1", len(w.values))
 	}
 }

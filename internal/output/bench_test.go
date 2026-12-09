@@ -9,21 +9,28 @@ import (
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
 )
 
-// BenchmarkWriteResultDedup writes 200k results in which every second one
-// repeats the previous domain, so half of them are deduplicated.
+// BenchmarkWriteResultDedup writes 200k results. In the Domains case every
+// second result repeats the previous domain, so half of the values are
+// deduplicated. In the JSON case every entry is distinct, since the writer
+// receives each entry once.
 func BenchmarkWriteResultDedup(b *testing.B) {
 	const total = 200_000
-	results := make([]ctlog.CertResult, total)
-	for i := range results {
-		r := &results[i]
+	repeated := make([]ctlog.CertResult, total)
+	distinct := make([]ctlog.CertResult, total)
+	for i := range repeated {
+		r := &repeated[i]
 		r.LogURL = "https://log.example.net/"
 		if i%2 == 0 {
 			r.Domains = []string{fmt.Sprintf("host%07d.example.net", i)}
 			r.Index = int64(i)
 		} else {
-			r.Domains = results[i-1].Domains
-			r.Index = results[i-1].Index
+			r.Domains = repeated[i-1].Domains
+			r.Index = repeated[i-1].Index
 		}
+		d := &distinct[i]
+		d.LogURL = "https://log.example.net/"
+		d.Domains = []string{fmt.Sprintf("host%07d.example.net", i)}
+		d.Index = int64(i)
 	}
 	const unique = total / 2
 
@@ -31,9 +38,12 @@ func BenchmarkWriteResultDedup(b *testing.B) {
 		name     string
 		jsonMode bool
 		fields   string
+		dedup    bool
+		results  []ctlog.CertResult
+		want     int
 	}{
-		{"Domains", false, "domains"},
-		{"JSON", true, ""},
+		{"Domains", false, "domains", true, repeated, unique},
+		{"JSON", true, "", false, distinct, total},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
@@ -41,15 +51,19 @@ func BenchmarkWriteResultDedup(b *testing.B) {
 			for b.Loop() {
 				w := &Writer{
 					bw:       bufio.NewWriter(io.Discard),
-					seen:     make(map[string]struct{}),
 					jsonMode: tc.jsonMode,
 					fields:   tc.fields,
+					dedup:    tc.dedup,
 				}
-				for i := range results {
-					w.WriteResult(&results[i])
+				if tc.dedup {
+					w.values = make(map[valueKey]struct{})
+					w.dedupLimit = maxDedup
 				}
-				if got := w.Stats(); got != unique {
-					b.Fatalf("wrote %d results, want %d", got, unique)
+				for i := range tc.results {
+					w.WriteResult(&tc.results[i])
+				}
+				if got := w.Stats(); got != tc.want {
+					b.Fatalf("wrote %d results, want %d", got, tc.want)
 				}
 			}
 		})

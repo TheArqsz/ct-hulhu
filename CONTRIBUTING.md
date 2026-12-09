@@ -32,7 +32,7 @@ internal/
   ctlog/              CT log client, adaptive worker pool
   loglist/            Google Chrome CT log list parser
   certparser/         MerkleTreeLeaf + X.509 parsing, domain filtering
-  output/             Deduplicated text and JSONL output
+  output/             Text and JSONL output; value deduplication for text
   updater/            Self-update via GitHub releases
 ```
 

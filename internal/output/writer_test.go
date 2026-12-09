@@ -198,13 +198,12 @@ func TestWriter_JSONMode(t *testing.T) {
 	}
 
 	w.WriteResult(testResult([]string{"example.com"}))
-	w.WriteResult(testResult([]string{"example.com"}))
 	w.Close()
 
 	data, _ := os.ReadFile(path)
 	lines := nonEmptyLines(string(data))
 	if len(lines) != 1 {
-		t.Errorf("expected 1 JSON line after dedup, got %d", len(lines))
+		t.Errorf("expected 1 JSON line, got %d", len(lines))
 	}
 
 	var jr JSONResult
@@ -300,25 +299,22 @@ func TestWriter_FlushOnClose(t *testing.T) {
 }
 
 func TestWriter_CheckDedupLimit_WarnsAtMaxOnce(t *testing.T) {
-	w := &Writer{seen: make(map[string]struct{}, maxDedup)}
-	for i := range maxDedup {
-		w.seen[strconv.Itoa(i)] = struct{}{}
-	}
+	w := &Writer{dedup: true, values: make(map[valueKey]struct{}), dedupLimit: 2}
+	w.markValue("d:", "a.example")
+	w.markValue("d:", "b.example")
 
 	warn := captureStderr(t, func() {
-		w.checkDedupLimit()
-		w.checkDedupLimit()
+		w.markValue("d:", "c.example")
+		w.markValue("d:", "d.example")
 	})
 
 	if !w.dedupWarned {
 		t.Fatal("expected dedupWarned to be true after limit warning")
 	}
-
 	if strings.Count(warn, "deduplication limit reached") != 1 {
 		t.Fatalf("expected exactly one dedup warning, got output: %q", warn)
 	}
 }
-
 func captureStderr(t *testing.T, fn func()) string {
 	t.Helper()
 
@@ -419,10 +415,11 @@ func TestWriter_StatsCountsWrittenLines(t *testing.T) {
 		name     string
 		fields   string
 		jsonMode bool
+		want     int // written lines: plain text drops the repeat, certs and JSON keep it
 	}{
-		{"domains", "domains", false},
-		{"certs", "certs", false},
-		{"json", "domains", true},
+		{"domains", "domains", false, 2},
+		{"certs", "certs", false, 3},
+		{"json", "domains", true, 3},
 	}
 	for _, m := range modes {
 		t.Run(m.name, func(t *testing.T) {
@@ -439,8 +436,8 @@ func TestWriter_StatsCountsWrittenLines(t *testing.T) {
 			w.WriteResult(first)
 			w.WriteResult(second)
 
-			if got := w.Stats(); got != 2 {
-				t.Errorf("Stats() = %d, want 2 written lines", got)
+			if got := w.Stats(); got != m.want {
+				t.Errorf("Stats() = %d, want %d written lines", got, m.want)
 			}
 			_ = w.Close()
 		})
@@ -453,9 +450,7 @@ func TestWriter_StatsCountsWrittenLinesAtDedupCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range maxDedup {
-		w.seen[strconv.Itoa(i)] = struct{}{}
-	}
+	w.dedupLimit = 0
 
 	captureStderr(t, func() {
 		for i := range 3 {
@@ -470,7 +465,6 @@ func TestWriter_StatsCountsWrittenLinesAtDedupCap(t *testing.T) {
 	}
 	_ = w.Close()
 }
-
 func TestWriterSync(t *testing.T) {
 	for name, path := range map[string]string{
 		"regular file": filepath.Join(t.TempDir(), "out.txt"),

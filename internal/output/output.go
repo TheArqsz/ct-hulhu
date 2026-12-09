@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"os"
 	"strings"
@@ -14,7 +15,8 @@ import (
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
 )
 
-const maxDedup = 1_000_000
+// maxDedup bounds the set of remembered plain-text values, about 45 bytes each.
+const maxDedup = 10_000_000
 
 type Writer struct {
 	mu          sync.Mutex
@@ -22,22 +24,28 @@ type Writer struct {
 	file        *os.File
 	jsonMode    bool
 	fields      string
-	seen        map[string]struct{}
-	record      map[string]struct{} // values printed for the current result, only without dedup
+	dedup       bool // remember plain-text values in values
+	values      map[valueKey]struct{}
+	dedupLimit  int
 	dedupWarned bool
+	hashers     [2]maphash.Hash
+	record      map[string]struct{} // values printed for the current result, only without dedup
 	written     int
 	err         error // first failed flush or sync
 }
 
-// NewWriter returns a writer for the given output mode. With dedup false it
-// keeps no seen set, so a value that repeats across results is printed again.
+// NewWriter returns a writer for the given output mode. Only plain-text values
+// are deduplicated: JSON and certs entries reach the writer once, so they need
+// no set. With dedup false, a value that repeats across results is printed again.
 func NewWriter(outputPath string, jsonMode bool, fields string, appendOutput, dedup bool) (*Writer, error) {
 	w := &Writer{
 		jsonMode: jsonMode,
 		fields:   fields,
 	}
-	if dedup {
-		w.seen = make(map[string]struct{})
+	if dedup && !jsonMode && fields != "certs" {
+		w.dedup = true
+		w.values = make(map[valueKey]struct{})
+		w.dedupLimit = maxDedup
 	} else {
 		w.record = make(map[string]struct{})
 	}
@@ -98,7 +106,7 @@ func (w *Writer) WriteResult(result *ctlog.CertResult) {
 		w.writeJSON(result)
 		return
 	}
-	if w.seen == nil {
+	if !w.dedup {
 		clear(w.record)
 	}
 
@@ -122,8 +130,8 @@ func (w *Writer) WriteResult(result *ctlog.CertResult) {
 
 func (w *Writer) writeUnique(prefix string, items []string, sanitize bool) {
 	for _, item := range items {
-		if w.seen != nil {
-			if !w.markSeen(prefix + item) {
+		if w.dedup {
+			if !w.markValue(prefix, item) {
 				continue
 			}
 			if sanitize {
@@ -143,19 +151,6 @@ func (w *Writer) writeUnique(prefix string, items []string, sanitize bool) {
 	}
 }
 
-// markSeen records key and reports whether it was new. Keys past maxDedup are
-// not recorded, so their duplicates print again.
-func (w *Writer) markSeen(key string) bool {
-	if _, exists := w.seen[key]; exists {
-		return false
-	}
-	w.checkDedupLimit()
-	if len(w.seen) < maxDedup {
-		w.seen[key] = struct{}{}
-	}
-	return true
-}
-
 func (w *Writer) writeDomains(result *ctlog.CertResult) {
 	domains := result.Domains
 	if result.MatchedDomains != nil {
@@ -167,10 +162,6 @@ func (w *Writer) writeIPs(result *ctlog.CertResult)    { w.writeUnique("i:", res
 func (w *Writer) writeEmails(result *ctlog.CertResult) { w.writeUnique("e:", result.Emails, true) }
 
 func (w *Writer) writeCertLine(result *ctlog.CertResult) {
-	if w.seen != nil && !w.markSeen(fmt.Sprintf("c:%s:%d", result.LogURL, result.Index)) {
-		return
-	}
-
 	domains := Sanitize(strings.Join(result.Domains, ","))
 	fmt.Fprintf(w.bw, "[%s] %s issuer=%s domains=%s\n",
 		result.NotAfter.Format("2006-01-02"),
@@ -196,10 +187,6 @@ type JSONResult struct {
 }
 
 func (w *Writer) writeJSON(result *ctlog.CertResult) {
-	if w.seen != nil && !w.markSeen(fmt.Sprintf("j:%s:%d", result.LogURL, result.Index)) {
-		return
-	}
-
 	jr := JSONResult{
 		Domains:    sanitizeSlice(result.Domains),
 		IPs:        result.IPs,
@@ -277,13 +264,6 @@ func (w *Writer) Stats() (total int) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.written
-}
-
-func (w *Writer) checkDedupLimit() {
-	if len(w.seen) >= maxDedup && !w.dedupWarned {
-		w.dedupWarned = true
-		fmt.Fprintf(os.Stderr, "[WRN] deduplication limit reached (%d entries), duplicates may appear in output\n", maxDedup)
-	}
 }
 
 func sanitizeSlice(ss []string) []string {
