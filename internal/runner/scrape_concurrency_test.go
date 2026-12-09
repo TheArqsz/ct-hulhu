@@ -111,6 +111,12 @@ func TestScrapeTargets_HostConcurrency(t *testing.T) {
 			wantPeak:   func(peak int32) bool { return peak == 1 },
 			desc:       "peak in-flight requests to one host = 1",
 		},
+		{
+			name:       "different host logs overlap",
+			sharedHost: false,
+			wantPeak:   func(peak int32) bool { return peak >= 2 },
+			desc:       "peak in-flight requests across hosts >= 2",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -233,6 +239,39 @@ func TestScrapeTargets_Aggregation(t *testing.T) {
 	}
 }
 
+func TestScrapeTargets_InterruptSavesEveryLog(t *testing.T) {
+	const treeSize = 40
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Cancel only once every log has been served its batch at 20, so each one
+	// has already delivered batches 0 and 10 and has state to save.
+	var reached atomic.Int32
+	const logs = 3
+	var targets []logTarget
+	for range logs {
+		srv := newFakeCTLog(t, treeSize, func(start, _ int64) int {
+			if start == 20 && reached.Add(1) == logs {
+				cancel()
+			}
+			return http.StatusOK
+		})
+		targets = append(targets, logTarget{url: srv.srv.URL})
+	}
+	opts := concurrencyOptions(t)
+	opts.Resume = true
+
+	err := scrapeWith(t, ctx, opts, targets)
+	if err == nil || err.Error() != "interrupted before the scrape finished" {
+		t.Fatalf("scrapeTargets() = %v, want interrupted before the scrape finished", err)
+	}
+	r := &Runner{opts: opts}
+	for _, target := range targets {
+		if p := r.loadProgress(target.url); p == nil {
+			t.Errorf("no resume state saved for %s", target.url)
+		}
+	}
+}
+
 func TestScrapeTargets_WriteErrorCancelsOtherLogs(t *testing.T) {
 	requireDevFull(t)
 	const treeSize = 40
@@ -260,5 +299,29 @@ func TestScrapeTargets_WriteErrorCancelsOtherLogs(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
 		t.Errorf("scrapeTargets() took %v after a write failure, want the other log cancelled", elapsed)
+	}
+}
+
+func TestHostKeyAndLogLabel(t *testing.T) {
+	tests := []struct {
+		url       string
+		wantHost  string
+		wantLabel string
+	}{
+		{"https://ct.example/logs/a/", "ct.example", "ct.example/logs/a"},
+		{"https://ct.example/logs/b", "ct.example", "ct.example/logs/b"},
+		{"https://ct.example:8443/logs/a/", "ct.example:8443", "ct.example:8443/logs/a"},
+		{"http://ct.example/logs/a/", "ct.example", "ct.example/logs/a"},
+		{"https://ct.example/", "ct.example", "ct.example"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.url, func(t *testing.T) {
+			if got := hostKey(tc.url); got != tc.wantHost {
+				t.Errorf("hostKey(%q) = %q, want %q", tc.url, got, tc.wantHost)
+			}
+			if got := logLabel(tc.url); got != tc.wantLabel {
+				t.Errorf("logLabel(%q) = %q, want %q", tc.url, got, tc.wantLabel)
+			}
+		})
 	}
 }

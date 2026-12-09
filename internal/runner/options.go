@@ -234,7 +234,7 @@ func printFlags() {
 	fmt.Fprintf(w, "  -log-state string           filter logs by state: usable/readonly/retired/qualified/all (default: usable)\n")
 
 	fmt.Fprintf(w, "\nSCRAPING:\n")
-	fmt.Fprintf(w, "  -w, -workers int            concurrent fetch workers, per log with -m (default: 4)\n")
+	fmt.Fprintf(w, "  -w, -workers int            concurrent fetch workers, per log (default: 4)\n")
 	fmt.Fprintf(w, "  -pw, -parse-workers int     concurrent parse workers, 0 = auto (default: 0)\n")
 	fmt.Fprintf(w, "  -bs, -batch-size int        entries per request (default: 256)\n")
 	fmt.Fprintf(w, "  -rl, -rate-limit int        max requests/sec per log, 0 = unlimited (default: 0)\n")
