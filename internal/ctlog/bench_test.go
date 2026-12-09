@@ -30,17 +30,22 @@ func benchBatchBody(b *testing.B, leaf, extra []byte, n int) []byte {
 }
 
 func BenchmarkClientEntries(b *testing.B) {
-	leaf := bytes.Repeat([]byte{0x30}, 1500)
+	x509Leaf := bytes.Repeat([]byte{0x30}, 1500)
+	copy(x509Leaf[10:12], []byte{0, 0}) // x509_entry
+	precertLeaf := bytes.Clone(x509Leaf)
+	precertLeaf[11] = 1 // precert_entry
 	cases := []struct {
 		name  string
+		leaf  []byte
 		extra []byte
 	}{
-		{"Chain3K", bytes.Repeat([]byte{0x31}, 3000)},
-		{"NoChain", []byte{}},
+		{"Chain3K", x509Leaf, bytes.Repeat([]byte{0x31}, 3000)},
+		{"NoChain", x509Leaf, []byte{}},
+		{"PrecertChain", precertLeaf, bytes.Repeat([]byte{0x31}, 3000)},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
-			body := benchBatchBody(b, leaf, tc.extra, 256)
+			body := benchBatchBody(b, tc.leaf, tc.extra, 256)
 			srv := benchServer(b, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Write(body)
 			}))
