@@ -48,7 +48,7 @@ export PATH="$GOROOT/bin:$PATH"
 | `internal/output/`     | deduplication, text/JSONL writing, sanitisation                                             |
 | `internal/updater/`    | self-update from GitHub releases                                                            |
 
-`main` calls `runner.ParseOptions`, then `runner.New(opts).Run()`. The runner picks update, list, monitor, or scrape; loads targets from `-lu` or the Google log list; probes each URL for tiled versus RFC 6962; fetches batches through the worker pool; parses; and writes. `ctlog.Source` (`TreeSize`, `Entries`) is the seam between the two APIs: both implementations return `[]RawEntry`, so parsing is shared. Monitor polls each log on its own schedule, fetches deltas in steps of at most 100,000 entries, flushes output, then saves per-log state atomically; `-resume` decides whether startup reads it.
+`main` calls `runner.ParseOptions`, then `runner.New(opts).Run()`. The runner picks update, list, monitor, or scrape; loads targets from `-lu` or the Google log list; probes each URL for tiled versus RFC 6962; fetches batches through the worker pool; parses; and writes. `ctlog.Source` (`TreeSize`, `Entries`) is the seam between the two APIs: both implementations return `[]RawEntry`, so parsing is shared. Monitor polls each log on its own schedule, fetches deltas in steps of at most 100 000 entries, flushes output, then saves per-log state atomically; `-resume` decides whether startup reads it.
 
 ## Rules
 
