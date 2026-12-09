@@ -44,6 +44,7 @@ This project uses [Conventional Commits](https://www.conventionalcommits.org/). 
 
 - `feat:` - new feature (minor bump)
 - `fix:` - bug fix (patch bump)
+- `perf:` - performance improvement (patch bump)
 - `ci:` - CI/CD changes (no bump)
 - `docs:` - documentation (no bump)
 - `refactor:` - code restructuring (no bump)
@@ -56,7 +57,7 @@ Automated via GitHub Actions:
 1. PR gets merged to `main`
 2. The release workflow runs `go vet` + `go test -race` as a gate
 3. If tests pass, it scans commits since the last tag
-4. If there are `feat:` or `fix:` commits, it bumps the version, updates `CHANGELOG.md`, and creates a git tag
+4. If there are `feat:`, `fix:` or `perf:` commits, it bumps the version, updates `CHANGELOG.md`, and creates a git tag
 5. GoReleaser builds static binaries for linux/darwin/windows (amd64/arm64)
 6. GitHub release is created with the binaries, checksums, and changelog
 
