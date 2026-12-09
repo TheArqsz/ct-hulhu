@@ -346,7 +346,7 @@ Filtering happens on your machine, so your target list is never sent anywhere.
 
 - No verification of tree heads, signatures or Merkle proofs. Treat the output as what the log served, not as proof that a certificate was logged.
 - Plain-text deduplication covers the first 10 000 000 values only.
-- With `-resume`, an entry that an earlier run wrote but did not save progress for is written again.
+- A resumed scrape can repeat results, especially after dropped entries.
 
 ## Contributing
 
