@@ -1,6 +1,7 @@
 package ctlog
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -221,5 +222,23 @@ func (c *Client) doRequest(ctx context.Context, url string) ([]byte, error) {
 		return nil, statusErr
 	}
 
-	return io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	return readBody(resp)
+}
+
+// maxSizeHint bounds the buffer a declared Content-Length may reserve before
+// any body arrives; larger or missing lengths read as io.ReadAll does.
+const maxSizeHint = 4 << 20
+
+// readBody sizes the buffer from Content-Length so large tiles are not regrown
+// while they are read.
+func readBody(resp *http.Response) ([]byte, error) {
+	body := io.LimitReader(resp.Body, maxResponseSize)
+	n := resp.ContentLength
+	if n <= 0 || n > maxSizeHint {
+		return io.ReadAll(body)
+	}
+	var buf bytes.Buffer
+	buf.Grow(int(n) + bytes.MinRead)
+	_, err := buf.ReadFrom(body)
+	return buf.Bytes(), err
 }
