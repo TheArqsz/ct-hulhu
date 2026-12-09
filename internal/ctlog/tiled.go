@@ -130,6 +130,21 @@ func parseDataTile(body []byte, width int64) ([]RawEntry, error) {
 	if len(rest) > 0 {
 		return nil, fmt.Errorf("%d trailing bytes after %d entries", len(rest), width)
 	}
+
+	// One allocation holds every leaf: two zero bytes (version and leaf type,
+	// which tiles omit) followed by the tile's TimestampedEntry bytes.
+	size := 0
+	for _, e := range entries {
+		size += 2 + len(e.LeafInput)
+	}
+	leaves := make([]byte, size)
+	off := 0
+	for i, e := range entries {
+		n := 2 + len(e.LeafInput)
+		copy(leaves[off+2:off+n], e.LeafInput)
+		entries[i].LeafInput = leaves[off : off+n : off+n]
+		off += n
+	}
 	return entries, nil
 }
 
@@ -207,7 +222,5 @@ func parseTileEntry(b []byte) (RawEntry, int, error) {
 		return RawEntry{}, 0, fmt.Errorf("certificate chain length %d is not a multiple of 32", len(fingerprints))
 	}
 
-	leaf := make([]byte, 2+leafEnd)
-	copy(leaf[2:], b[:leafEnd])
-	return RawEntry{LeafInput: leaf, ExtraData: extra}, c.pos, nil
+	return RawEntry{LeafInput: b[:leafEnd:leafEnd], ExtraData: extra}, c.pos, nil
 }
