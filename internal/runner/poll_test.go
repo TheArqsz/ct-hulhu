@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -308,5 +310,32 @@ func TestPollLog_WarnOnceStateClearsOnRecovery(t *testing.T) {
 	src.treeSize = 30
 	if p = next(p); p.shrunk {
 		t.Error("shrunk not cleared after the tree caught up")
+	}
+}
+
+func TestPollLog_UnfetchedWarningShowsFullURL(t *testing.T) {
+	const logURL = "https://ct.example.com/logs/nimbus2026/with/a/long/path/"
+	r, writer := pollRunner(t)
+	stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stderr.Close()
+	setStderr(t, stderr)
+	configureLogger(false, false, true)
+	t.Cleanup(func() { configureLogger(true, false, true) })
+	src := &pollSource{treeSize: 5, fail: func(int64, int64) error {
+		return &ctlog.StatusError{StatusCode: http.StatusForbidden, URL: "test"}
+	}}
+
+	r.pollLog(context.Background(), src, logTarget{url: logURL}, monitorPos{}, true, certparser.New(nil), writer)
+
+	out, err := os.ReadFile(stderr.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[" + logURL + "] 5 entries not fetched, will retry"
+	if !strings.Contains(string(out), want) {
+		t.Errorf("log output = %q, want it to contain %q", out, want)
 	}
 }

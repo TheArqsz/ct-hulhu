@@ -694,7 +694,7 @@ func (r *Runner) pollLog(
 	next.shrunk = newSize < p.pos
 	if next.shrunk && !p.shrunk {
 		log.Warning("[%s] tree size %d is behind position %d, waiting for it to catch up",
-			truncate(logURL, 40), newSize, p.pos)
+			logURL, newSize, p.pos)
 	}
 
 	step := cmp.Or(r.step, monitorStep)
@@ -707,7 +707,7 @@ func (r *Runner) pollLog(
 	pending := slices.Clone(retried)
 	if newSize > p.pos {
 		log.Info("[%s] %d new entries (tree %d -> %d)",
-			truncate(logURL, 40), newSize-p.pos, p.pos, newSize)
+			logURL, newSize-p.pos, p.pos, newSize)
 		next.pos = min(newSize, p.pos+step)
 		pending = append(pending, ctlog.Range{Start: p.pos, End: next.pos})
 	}
@@ -726,9 +726,9 @@ func (r *Runner) pollLog(
 	}
 
 	if len(failed) > 0 {
-		log.Warning("[%s] %d entries not fetched, will retry", truncate(logURL, 40), countEntries(failed))
+		log.Warning("[%s] %d entries not fetched, will retry", logURL, countEntries(failed))
 	} else if len(retried) > 0 {
-		log.Info("[%s] fetched %d previously failed entries", truncate(logURL, 40), countEntries(retried))
+		log.Info("[%s] fetched %d previously failed entries", logURL, countEntries(retried))
 	}
 	next.gaps = mergeRanges(append(slices.Clone(keep), failed...))
 	fetched := countEntries(pending) - countEntries(failed)
