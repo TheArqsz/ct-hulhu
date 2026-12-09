@@ -1,3 +1,21 @@
+## [1.3.0](https://github.com/TheArqsz/ct-hulhu/compare/v1.2.2...v1.3.0) (2026-12-09)
+
+
+### Features
+
+* **output:** add -nd to turn off deduplication ([60fe633](https://github.com/TheArqsz/ct-hulhu/commit/60fe63356f1e2a106b80d04fd8a2f77490bdd0da))
+
+
+### Bug Fixes
+
+* **ctlog:** discard get-entries results past the requested range ([19bb4c4](https://github.com/TheArqsz/ct-hulhu/commit/19bb4c4186c3760d18b864219bf273022d1265c7))
+* **runner:** scrape a log named twice only once ([16e44b1](https://github.com/TheArqsz/ct-hulhu/commit/16e44b10a84f43ba69480fecf6f75d43f79dc40f))
+
+
+### Performance Improvements
+
+* **output:** remember plain-text values as 128-bit hashes ([f6ac36f](https://github.com/TheArqsz/ct-hulhu/commit/f6ac36f3891779d0810caf62ca411f5162ef9d7b))
+
 ## [1.2.2](https://github.com/TheArqsz/ct-hulhu/compare/v1.2.1...v1.2.2) (2026-12-09)
 
 
