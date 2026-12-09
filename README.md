@@ -230,11 +230,11 @@ A scrape runs up to 4 logs at once. Logs on the same host (same hostname and por
 
 ### Adaptive concurrency
 
-The worker pool starts with 1 goroutine. Every `500ms` it adds one, up to `-w`, if fewer than `10%` of the requests since the last check failed, and removes one, keeping at least one, if `25%` or more did. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff, waiting longer when a 429 or 503 response asks for it (at most 60 seconds). 4xx responses other than 429 are not retried. A batch that still fails, or comes back empty, is requested up to three more times. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap.
+The worker pool starts with 1 goroutine. Every `500ms` it adds one, up to `-w`, if fewer than `10%` of the requests since the last check failed, and removes one, keeping at least one, if `25%` or more did. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff, waiting longer when a 429 or 503 response asks for it (at most 60 seconds). 4xx responses other than 429 are not retried. A batch that still fails, or comes back empty, is requested up to three more times. After four batches in a row are dropped with no success in between, the rest of that range is dropped without further requests, so a dead log no longer keeps a scrape busy. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap. In monitor mode the dropped range is kept as a gap and retried on the next poll.
 
 ### Monitor mode
 
-Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches the new entries (the delta between old and new tree size). A large backlog is fetched in steps of up to 100,000 entries, and the position is saved after each step. Entries that failed earlier are retried, at most one step per poll interval. Deduplication persists across the entire monitoring session, but not across restarts.
+Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches the new entries (the delta between old and new tree size). A large backlog is fetched in steps of up to 100,000 entries, and the position is saved after each step. Entries that failed earlier are retried, at most one step per poll interval; a range that gave up (see Adaptive concurrency) is retried the same way. Deduplication persists across the entire monitoring session, but not across restarts.
 
 ## Output formats
 

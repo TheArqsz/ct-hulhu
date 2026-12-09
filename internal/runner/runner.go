@@ -461,6 +461,9 @@ func (r *Runner) scrapeLog(ctx context.Context, target logTarget, parser *certpa
 		log.Warning("[%s] dropped %d entries due to fetch errors (%.1f%% of requested range)",
 			label, dropped, float64(dropped)/float64(totalEntries)*100)
 	}
+	if pool.GaveUp() {
+		log.Warning("[%s] giving up: batches kept failing, the rest of the range was not requested", label)
+	}
 	if parseFailed > 0 {
 		log.Warning("failed to parse %d entries from %s", parseFailed, logURL)
 	}
@@ -908,6 +911,9 @@ func (r *Runner) fetchAndProcess(
 	}
 	if err := <-fetchErr; err != nil {
 		log.Debug("fetch error for %s: %v", logURL, err)
+	}
+	if pool.GaveUp() {
+		log.Warning("giving up on %s: batches kept failing, the rest of the range was not requested", logURL)
 	}
 	return pool.DroppedRanges()
 }

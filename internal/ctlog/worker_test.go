@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -562,6 +563,158 @@ func TestFetchRange_DeliversEachIndexOnce(t *testing.T) {
 			for i := tt.start; i < tt.end; i++ {
 				if got[i] != 1 {
 					t.Errorf("index %d delivered %d times, want 1", i, got[i])
+				}
+			}
+		})
+	}
+}
+
+// useBackoffUnit shortens retry waits for the rest of the test.
+func useBackoffUnit(t *testing.T, d time.Duration) {
+	t.Helper()
+	saved := backoffUnit
+	backoffUnit = d
+	t.Cleanup(func() { backoffUnit = saved })
+}
+
+func TestFetchRange_DeadLogStopsRequesting(t *testing.T) {
+	useBackoffUnit(t, time.Millisecond)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool := NewWorkerPool(NewClient(srv.URL, 5*time.Second, 3), 256, 4)
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(ctx, 0, 100_000, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	drainIndices(results)
+
+	if got := pool.DroppedEntries(); got != 100_000 {
+		t.Errorf("DroppedEntries() = %d, want 100000", got)
+	}
+	if !pool.GaveUp() {
+		t.Error("GaveUp() = false after a dead run, want true")
+	}
+	// deadLogDrops batches, each retried (retries+1)*(maxItemRetries+1) times, plus one in flight per worker.
+	if n, bound := requests.Load(), int32(deadLogDrops*(3+1)*(maxItemRetries+1)+4); n > bound {
+		t.Errorf("requests = %d, want at most %d", n, bound)
+	}
+}
+
+func TestFetchRange_DeadLogBreakerRespectsRecovery(t *testing.T) {
+	useBackoffUnit(t, time.Millisecond)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) <= 3 {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte(`{"entries":[{"leaf_input":"dGVzdA==","extra_data":""}]}`))
+	}))
+	defer srv.Close()
+
+	pool := NewWorkerPool(NewClient(srv.URL, 5*time.Second, 3), 1, 1)
+	results := make(chan EntryBatch, 10)
+	if err := pool.FetchRange(context.Background(), 0, 10, results); err != nil {
+		t.Fatalf("FetchRange error: %v", err)
+	}
+	if seen := drainIndices(results); len(seen) != 10 {
+		t.Errorf("delivered %d distinct indices, want 10", len(seen))
+	}
+	if pool.GaveUp() {
+		t.Error("GaveUp() = true after a recovered run, want false")
+	}
+	if ranges := pool.DroppedRanges(); len(ranges) != 0 {
+		t.Errorf("DroppedRanges() = %v, want none", ranges)
+	}
+}
+
+func TestFetchRange_DeadLogBreakerTable(t *testing.T) {
+	tests := []struct {
+		name        string
+		end         int64
+		respond     func(start, end int64, attempt int) ([]RawEntry, error)
+		wantDropped int64
+		wantGaveUp  bool
+		noRequestAt int64
+	}{
+		{
+			name: "interleaved failures never trip",
+			end:  300,
+			respond: func(start, end int64, _ int) ([]RawEntry, error) {
+				if (start/10)%3 == 2 {
+					return nil, errors.New("boom")
+				}
+				return span(start, end), nil
+			},
+			wantDropped: 100,
+			wantGaveUp:  false,
+		},
+		{
+			name: "permanent 4xx on consecutive ranges never trips",
+			end:  200,
+			respond: func(start, end int64, _ int) ([]RawEntry, error) {
+				if start < 60 {
+					return nil, &StatusError{StatusCode: http.StatusForbidden, URL: "test"}
+				}
+				return span(start, end), nil
+			},
+			wantDropped: 60,
+			wantGaveUp:  false,
+		},
+		{
+			name: "transient failures trip and stop requests",
+			end:  1000,
+			respond: func(start, end int64, _ int) ([]RawEntry, error) {
+				if start >= 300 {
+					return nil, errors.New("boom")
+				}
+				return span(start, end), nil
+			},
+			wantDropped: 700,
+			noRequestAt: 340,
+			wantGaveUp:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := &scriptedSource{respond: tt.respond}
+			pool := NewWorkerPool(source, 10, 1)
+			results := make(chan EntryBatch, 1000)
+			if err := pool.FetchRange(context.Background(), 0, tt.end, results); err != nil {
+				t.Fatalf("FetchRange error: %v", err)
+			}
+			seen := drainIndices(results)
+
+			if got := pool.DroppedEntries(); got != tt.wantDropped {
+				t.Errorf("DroppedEntries() = %d, want %d", got, tt.wantDropped)
+			}
+			if got := pool.GaveUp(); got != tt.wantGaveUp {
+				t.Errorf("GaveUp() = %v, want %v", got, tt.wantGaveUp)
+			}
+			if tt.noRequestAt > 0 {
+				if n := source.requestsFrom(tt.noRequestAt); n != 0 {
+					t.Errorf("requests from %d = %d, want 0 after breaker", tt.noRequestAt, n)
+				}
+			}
+			covered := make([]int, tt.end)
+			for idx, n := range seen {
+				covered[idx] += n
+			}
+			for _, r := range pool.DroppedRanges() {
+				for i := r.Start; i < r.End; i++ {
+					covered[i]++
+				}
+			}
+			for idx, n := range covered {
+				if n != 1 {
+					t.Fatalf("index %d covered %d times (delivered or dropped), want exactly once", idx, n)
 				}
 			}
 		})
