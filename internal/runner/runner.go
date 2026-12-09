@@ -569,19 +569,10 @@ type monitorLog struct {
 // initMonitorLogs leaves out a log whose tree size is needed and cannot be
 // reached. With -resume, a log with saved state is kept without asking it.
 func (r *Runner) initMonitorLogs(ctx context.Context, targets []logTarget) ([]monitorLog, error) {
-	seen := make(map[string]bool)
-	var unique []logTarget
-	for _, target := range targets {
-		if key := strings.TrimSuffix(target.url, "/"); !seen[key] {
-			seen[key] = true
-			unique = append(unique, target)
-		}
-	}
-
-	found := make([]*monitorLog, len(unique))
-	errs := make([]error, len(unique))
+	found := make([]*monitorLog, len(targets))
+	errs := make([]error, len(targets))
 	var wg sync.WaitGroup
-	for i, target := range unique {
+	for i, target := range targets {
 		wg.Go(func() {
 			found[i], errs[i] = r.initMonitorLog(ctx, target)
 		})
@@ -1010,18 +1001,43 @@ func (r *Runner) probeLog(ctx context.Context, url string) (logTarget, error) {
 	return logTarget{}, fmt.Errorf("%s: no checkpoint or get-sth response (for a static-ct-api log, pass the monitoring URL shown by -ls): %w", url, lastErr)
 }
 
+// normalizeLogURL adds the https scheme to a -lu value that lacks one.
+func normalizeLogURL(u string) string {
+	switch {
+	case strings.HasPrefix(u, "https://"):
+		return u
+	case strings.HasPrefix(u, "http://"):
+		log.Warning("upgrading %s to HTTPS", u)
+		return "https://" + strings.TrimPrefix(u, "http://")
+	default:
+		return "https://" + u
+	}
+}
+
+// logSet tracks log URLs by their form without a trailing slash, so one log
+// named twice is scraped once. A URL that is not a duplicate is kept as given.
+type logSet map[string]string
+
+// add records u and returns the URL first recorded for the same log, and
+// whether u was already present.
+func (s logSet) add(u string) (first string, dup bool) {
+	key := strings.TrimSuffix(u, "/")
+	if first, ok := s[key]; ok {
+		return first, true
+	}
+	s[key] = u
+	return u, false
+}
+
 func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 	if len(r.opts.LogURL) > 0 {
 		var targets []logTarget
-		for _, u := range r.opts.LogURL {
-			switch {
-			case strings.HasPrefix(u, "https://"):
-				//
-			case strings.HasPrefix(u, "http://"):
-				log.Warning("upgrading %s to HTTPS", u)
-				u = "https://" + strings.TrimPrefix(u, "http://")
-			default:
-				u = "https://" + u
+		seen := make(logSet)
+		for _, raw := range r.opts.LogURL {
+			u := normalizeLogURL(raw)
+			if first, dup := seen.add(u); dup {
+				log.Warning("skipping %s: same log as %s", u, first)
+				continue
 			}
 			target, err := r.probeLog(ctx, u)
 			if err != nil {
@@ -1065,9 +1081,15 @@ func (r *Runner) resolveLogTargets(ctx context.Context) ([]logTarget, error) {
 		log.Info("also following %d log(s) with saved state", n)
 	}
 
-	targets := make([]logTarget, len(logs))
-	for i, l := range logs {
-		targets[i] = logTarget{url: l.Log.FullURL(), tiled: l.Tiled}
+	var targets []logTarget
+	seen := make(logSet)
+	for _, l := range logs {
+		u := l.Log.FullURL()
+		if first, dup := seen.add(u); dup {
+			log.Warning("skipping %s: same log as %s", u, first)
+			continue
+		}
+		targets = append(targets, logTarget{url: u, tiled: l.Tiled})
 	}
 
 	return targets, nil
