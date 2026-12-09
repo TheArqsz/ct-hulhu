@@ -12,24 +12,32 @@
 </p>
 </div>
 
-## Why?
+## What it is
 
-Most subdomain enumeration tools query third-party services (crt.sh, certspotter API, etc.) for CT data. This works until:
+`ct-hulhu` reads Certificate Transparency (CT) logs directly. Most subdomain tools ask a third-party service such as crt.sh for CT data. `ct-hulhu` skips that service. It fetches entries from the logs, parses each certificate, and prints the names that match your filter.
 
-- The service is down or rate-limited
-- You don't want to reveal your target to third parties
-- The service doesn't index the log you need
-- You need real-time monitoring, not cached results
+It works as a one-shot scrape or as a monitor that keeps running and prints new matches. Both can resume from saved state.
 
-`ct-hulhu` talks directly to CT logs. You get raw, unfiltered access to certificate data the moment it's logged.
+Sample output (illustrative):
+
+```bash
+$ ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -d example.com -from-end -n 1000 -silent
+api.example.com
+staging.example.com
+sub.example.com
+```
 
 ## Install
+
+Download a prebuilt binary from the [GitHub Releases](https://github.com/TheArqsz/ct-hulhu/releases) page.
+
+With Go 1.27.4 or newer (the version in `go.mod`):
 
 ```bash
 go install -v github.com/TheArqsz/ct-hulhu/cmd/ct-hulhu@latest
 ```
 
-Or build from source:
+To build from source:
 
 ```bash
 git clone https://github.com/TheArqsz/ct-hulhu.git
@@ -37,120 +45,172 @@ cd ct-hulhu
 make build
 ```
 
-The binary is a single static file.
-
 ### Verify a release
 
-Download an archive, `checksums.txt` and `checksums.txt.sigstore.json` from the release page, then run:
+<details>
+<summary>Check a downloaded archive</summary>
+
+Download an archive, `checksums.txt` and `checksums.txt.sigstore.json` from the release page. Then run:
 
 ```bash
 cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity https://github.com/TheArqsz/ct-hulhu/.github/workflows/release.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 sha256sum --ignore-missing -c checksums.txt
 ```
 
-On macOS, use `shasum -a 256 --ignore-missing -c checksums.txt` instead. Releases from v1.1.1 on are signed; older releases have no signature file.
+On macOS, use `shasum -a 256 --ignore-missing -c checksums.txt` instead.
 
-Releases after v1.1.10 also have a GitHub build attestation. As an alternative to the steps above, you can check a downloaded archive with the [GitHub CLI](https://cli.github.com/), for example:
+Releases from v1.1.1 on are signed. Releases from v1.1.11 on also have a GitHub build attestation. You can check an archive with the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 gh attestation verify ct-hulhu_<version>_linux_amd64.tar.gz -R TheArqsz/ct-hulhu
 ```
 
+</details>
+
 ## Usage
 
-### List available CT logs
+### List logs
 
 ```bash
 ct-hulhu -ls
-ct-hulhu -ls -log-state all    # include retired/readonly logs
-ct-hulhu -ls -json              # JSON output for scripting
+ct-hulhu -ls -log-state all
+ct-hulhu -ls -json
 ```
 
-### Scrape a specific log
+`-log-state` accepts `usable`, `readonly`, `retired`, `qualified` or `all`. The default is `usable`.
+
+### Scrape a log
 
 ```bash
-# Last 10k entries from a log, filter for your target
+# Last 10,000 entries of one log, filtered to example.com
 ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -d example.com -from-end -n 10000
 
-# First 50k entries, all domains, JSON output
+# First 50,000 entries, all names, JSON output
 ct-hulhu -lu https://ct.cloudflare.com/logs/nimbus2027/ -n 50000 -json
 ```
 
-For a tiled (static-ct-api) log, `-lu` takes the monitoring URL shown by `-ls`, not the submission URL. Each `-lu` URL is checked for both log types.
+A scrape reads entries in this way:
 
-### Auto-discover logs
+- With neither `-n` nor `-from-end`, it reads the whole log from index 0.
+- With `-from-end` and no `-n`, it reads the last 10,000 entries.
+- With `-n`, it reads that many entries. Use `-from-end` to take them from the newest end.
+- `-start` sets the first index. With `-from-end` and `-n`, `-start` is ignored.
 
-When you don't specify `-lu`, `ct-hulhu` fetches [Google's CT log list](https://www.gstatic.com/ct/log_list/v3/log_list.json) and scrapes all usable RFC 6962 and tiled (static-ct-api) logs.
+For a tiled (static-ct-api) log, pass the monitoring URL shown by `-ls`, not the submission URL. Each `-lu` URL is probed for both log types.
+
+Without `-lu`, `ct-hulhu` reads Google's log list and scrapes every log that matches `-log-state`:
 
 ```bash
 ct-hulhu -d example.com -from-end -n 1000
 ```
 
-### Monitor mode
+### Monitor
 
-Watch CT logs for new certificates in real-time:
+Monitor mode polls each log for new entries and prints matches as they appear:
 
 ```bash
-# Monitor a log, output new domains matching example.com
+# Watch one log for example.com
 ct-hulhu -m -d example.com -lu https://ct.cloudflare.com/logs/nimbus2027/
 
-# Poll every 5 seconds, silent mode for piping
+# Poll every 5 seconds, silent for piping
 ct-hulhu -m -d example.com -pi 5 -silent
 
-# Feed new domains directly into your pipeline
+# Send new matches to another tool
 ct-hulhu -m -d example.com -silent | httpx -silent | nuclei -t cves/
 ```
 
-By default monitor starts at the current tree position (no history replay). It polls `get-sth` (RFC 6962) or `checkpoint` (tiled) for tree size changes. When new entries appear, only the delta is fetched and processed. Entries it could not fetch are saved and retried, at most 100,000 per log per poll interval. Each log is polled on its own schedule and gets up to `-w` workers, so a slow log does not hold up the others.
+Monitor mode works like this:
 
-Every `-m` run saves its position for each log in `-state-dir`. With `-resume` it carries on from there and catches up on everything logged since:
+- By default it starts at the current tree size, so old entries are not read.
+- Each log is polled every `-pi` seconds. Logs are polled independently.
+- It fetches only the new entries. A backlog is read in steps of up to 100,000 entries, and the position is saved after each step.
+- Each log can use up to `-w` workers.
+- Entries that failed are kept as gaps and retried on later polls.
+
+Every monitor run saves its position per log in `-state-dir`. To continue from that position, add `-resume`:
 
 ```bash
 ct-hulhu -m -d example.com -resume -o domains.txt
 ```
 
-- A log with no saved position starts at the current tree position.
-- With `-resume`, logs with saved state are still followed after they leave the `-log-state` selection. A log removed from the log list is not followed.
-- Without `-resume` the saved position is replaced, with a warning if entries are skipped.
-- Results can repeat after a restart.
+- A log without saved state starts at the current tree size.
+- With `-resume`, a log with saved state is still followed after it leaves the `-log-state` selection. A log removed from the log list is not followed.
+- Without `-resume`, the saved position is replaced. A warning shows how many entries are skipped.
+- After a restart, results can repeat.
 - Two monitors need separate `-state-dir` values.
+- With `-resume`, `-o` is appended to. Without it, `-o` is overwritten.
 - Piped output counts as done once it is handed to the pipe, even if the next program has not processed it.
-- Changing the domains does not search old entries again.
-- The `-o` file is appended to with `-resume` and overwritten without it.
+- Changing the domains does not search old entries again. The saved state holds only each log's position and gaps.
 
-### Pipeline integration
-
-ct-hulhu follows simple rule: data goes to stdout, everything else goes to stderr. Use `-silent` for clean piping. The exit status is non-zero if no log could be scraped or the output could not be written. A scrape (not `-m`) also exits non-zero if it was interrupted or, for logs given with `-lu`, if any of them could not be fetched completely.
+### Resume a scrape
 
 ```bash
-# Subdomain enum -> HTTP probe -> vuln scan
-ct-hulhu -d example.com -from-end -n 100000 -silent | sort -u | httpx -silent | nuclei -t cves/
+ct-hulhu -lu <log-url> -d example.com -resume
+```
+
+State is saved in `~/.ct-hulhu/`, one file per log URL. With `-resume`, the `-o` file is appended to instead of overwritten. Monitor state is described above.
+
+### Pipelines
+
+Results go to stdout. Logs and progress go to stderr. Use `-silent` when piping:
+
+```bash
+# Subdomain enumeration, HTTP probe, vulnerability scan
+ct-hulhu -d example.com -from-end -n 100000 -silent | httpx -silent | nuclei -t cves/
 
 # Domains from stdin
 echo "example.com" | ct-hulhu -d - -silent
 
-# Domain list from file
+# Domains from a file, saved to a file
 ct-hulhu -df targets.txt -from-end -n 50000 -silent -o domains.txt
 
-# JSON output with full cert metadata
+# Full certificate data as JSON
 ct-hulhu -lu <log-url> -d example.com -json -n 10000
 ```
 
-### Resume interrupted scrapes
+### Exit status
 
-```bash
-ct-hulhu -lu <log-url> -d example.com -resume
-# Ctrl+C anytime, run the same command again to continue
+| Mode | Exits 1 when |
+| --- | --- |
+| Scrape | No log could be scraped, the log list could not be fetched, the output could not be written, or the scrape was interrupted. With `-lu`, an entry range could not be fetched, or a given log could not be reached. |
+| Monitor | The log list could not be fetched, no log could be followed, the output could not be written, or saved state could not be written with `-resume`. |
+
+Interrupting a monitor with Ctrl+C exits 0. A second Ctrl+C forces the program to exit.
+
+## Output formats
+
+Plain text is the default. It prints one value per line, in the order it is found.
+
+```
+sub.example.com
+api.example.com
+staging.example.com
 ```
 
-State is saved to `~/.ct-hulhu/` per log URL. With `-resume`, the `-o` file is appended to instead of overwritten. For monitor mode, see [Monitor mode](#monitor-mode).
+With `-d`, only matching names are printed. JSON output always lists every name on the certificate.
+
+JSON lines (`-json`) print the certificate metadata on each line. `-f` is ignored.
+
+```json
+{"domains":["*.example.com","sub.example.com"],"cn":"sub.example.com","issuer":"Let's Encrypt","not_before":"2025-01-01T00:00:00Z","not_after":"2025-04-01T00:00:00Z","serial":"abc123","is_precert":true,"log_url":"https://ct.cloudflare.com/logs/nimbus2027/","index":12345}
+```
+
+Use `-f` to choose what plain text prints:
+
+| Value | Prints |
+| --- | --- |
+| `domains` | DNS names, plus the CN when it is a hostname. This is the default. |
+| `ips` | IP addresses from the SANs. |
+| `emails` | Email addresses from the SANs. |
+| `certs` | One summary line per certificate. |
+| `all` | Domains, then IPs, then emails. |
 
 ## Flags
 
 ```
 TARGET:
   -d,  -domain string[]        target domain(s) or IP(s) to filter (comma-separated, - reads stdin)
-  -df                          file containing target domains (one per line)
+  -df string                   file containing target domains (one per line)
 
 LOG SELECTION:
   -lu, -log-url string[]      CT log URL(s) to scrape
@@ -179,6 +239,7 @@ OUTPUT:
   -s,  -silent                only output results (no banner, no progress)
   -v,  -verbose               verbose/debug output
   -nc, -no-color              disable color output (automatic with NO_COLOR or when stderr is not a terminal)
+  -nd, -no-dedup              print duplicate values too (no deduplication)
 
 UPDATE:
   -up, -update                update ct-hulhu to latest version
@@ -191,84 +252,102 @@ STATE:
 
 ## How it works
 
-### Two log APIs
+### Log APIs
 
-CT logs publish their data through one of two read APIs. [RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962), the original from 2013, answers requests such as `get-entries` from a running server. [static-ct-api](https://c2sp.org/static-ct-api) publishes the same data as static files, which are cheaper to serve and easy to cache. Certificates are submitted the same way to both, but the read APIs are incompatible, so a client has to implement each one.
+CT logs expose their entries through one of two read APIs. ct-hulhu supports both, and parses the entries the same way.
 
-New logs are moving to static-ct-api. Under Chrome's [log policy](https://googlechrome.github.io/CertificateTransparency/log_policy.html), a new log can apply as RFC 6962 only until January 1, 2027, and Let's Encrypt has [shut down its RFC 6962 logs](https://letsencrypt.org/2025/08/14/rfc-6962-logs-eol), saying the original design did not scale well enough. `ct-hulhu` reads both. It does not verify signatures or Merkle proofs for either.
+- **RFC 6962** is the original API. It is served by a running server. The client calls `get-sth` for the tree size and `get-entries?start=N&end=M` for entries. See [RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962).
+- **static-ct-api** publishes the same data as static files. The client reads `checkpoint` for the tree size and `tile/data/<N>` for entries. Each tile holds 256 entries. The last tile may be partial. It is requested as `tile/data/<N>.p/<W>`, where `W` is its entry count. If that request returns 404, the full tile is requested. See [static-ct-api](https://c2sp.org/static-ct-api).
 
-### CT log protocol ([RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962))
+[Chrome's log policy](https://googlechrome.github.io/CertificateTransparency/log_policy.html) requires logs applying for inclusion to conform to static-ct-api. It allows RFC 6962 only for logs that applied before January 1, 2027.
 
-CT logs are append-only Merkle trees of TLS certificates. Browsers require publicly trusted TLS certificates to be logged ([Chrome CT policy](https://googlechrome.github.io/CertificateTransparency/ct_policy.html)). The protocol exposes two endpoints we care about:
+### Scrape pipeline
 
-- **`get-sth`** - Returns the [Signed Tree Head](https://datatracker.ietf.org/doc/html/rfc6962#section-4.3) (current tree size + root hash). This is how we know how many entries exist and detect new ones.
-- **`get-entries?start=N&end=M`** - Returns raw log entries ([MerkleTreeLeaf](https://datatracker.ietf.org/doc/html/rfc6962#section-3.4) structures and their certificate chains).
+```mermaid
+flowchart LR
+    A["Tree size<br/>get-sth or checkpoint"] --> B["Batches<br/>-bs entries, or one tile"]
+    B --> C["Workers fetch<br/>adaptive pool"]
+    C --> D{"Raw byte check<br/>1 to 64 -d targets"}
+    D -- "no match" --> X["Skip entry"]
+    D -- "match, or not checked" --> E["Parse X.509<br/>CN, SANs, issuer, serial"]
+    E -- "no -d filter" --> G["Dedup and write<br/>stdout or -o file"]
+    E -- "-d set" --> F{"Names and IPs match -d"}
+    F -- "no match" --> X
+    F -- "match" --> G
+```
 
-### Tiled logs ([static-ct-api](https://c2sp.org/static-ct-api))
+- Batches hold `-bs` entries, or one tile for tiled logs.
+- X.509 certificates come from `leaf_input`, and precertificates from `extra_data`.
+- The byte check is case-insensitive, also scans an IP target's binary form, and is skipped above 64 targets.
 
-Tiled logs are fetched with plain GET requests:
+### Failed requests
 
-- **`checkpoint`** - Text file with the origin, the tree size on line 2 and the root hash on line 3.
-- **`tile/data/<N>`** - Entries `N*256` to `N*256+255`, concatenated. The last tile of a tree is partial when the size is not a multiple of 256. It is served as `tile/data/<N>.p/<W>`, where `W` is the number of entries in it. If a partial tile is not available, the full tile is fetched instead.
+```mermaid
+flowchart TD
+    A["Request fails"] --> B{"4xx other than 429?"}
+    B -- "yes" --> C["Drop batch at once"]
+    B -- "no" --> D["Retry the request up to -retries times<br/>wait 1s, 2s, 4s, ... (max 30s)<br/>or Retry-After if longer (429, 503; max 60s)"]
+    D -- "still failing" --> F{"Batch tried 4 times?"}
+    F -- "no" --> G["Request the batch again"]
+    F -- "yes" --> H["Drop batch"]
+    H --> I{"4 batches in a row dropped?"}
+    I -- "yes" --> J["Stop requesting the rest of the range"]
+    I -- "no" --> K["Continue with next batch"]
+```
 
-Each entry is converted to the same MerkleTreeLeaf layout that RFC 6962 logs return, so the certificate parser is shared. The `-bs` flag does not apply to tiled logs, which are read one 256-entry tile per request.
-
-### Scraping pipeline
-
-1. Query `get-sth` (RFC 6962) or `checkpoint` (tiled) to get the tree size
-2. Generate batch ranges based on `-start`, `-n`, `-from-end`
-3. Adaptive worker pool fetches batches concurrently (starts with 1 worker and scales on the error rate)
-4. RFC 6962 entries are returned as base64 `leaf_input` and `extra_data`. Tiled entries are read from data tiles and converted to the same layout. Each entry is parsed as a MerkleTreeLeaf. X.509 certificates are read from `leaf_input`, precertificates from `extra_data`
-5. **Fast-path filtering**: if `-d` is set, raw DER bytes are scanned for the target domain string (for an IP address, also its binary form) *before* full X.509 parsing. Domain names appear as ASCII in DER-encoded certs (per [RFC 5280 encoding rules](https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.6)), so this is a cheap pre-filter that avoids expensive ASN.1 parsing on non-matching entries.
-6. Full [X.509](https://datatracker.ietf.org/doc/html/rfc5280) parse extracts Subject CN, DNS SANs, IP SANs, email SANs, issuer, serial, validity
-7. Domain matching supports exact, subdomain (`.example.com` matches `sub.example.com`) and wildcard certs (`*.example.com`). IP filters match IP SANs, and internationalised names are converted to punycode before matching
-8. Output is deduplicated (by value in plain text, by log entry in JSON) and streamed to stdout/file
+An empty response counts as a failure. Four batches in a row dropped for transient errors, with no success in between, stop requests for the rest of the range.
 
 ### Concurrent logs
 
-A scrape runs up to 4 logs at once. Logs on the same host (same hostname and port) run one at a time, so requests to one server are never multiplied and `-rl` keeps its meaning. Each log uses its own `-w` workers, so the number of connections is up to 4 times `-w` when logs sit on different hosts. Each log writes its own resume state, and entries from different logs can interleave in the output. Lines are whole, and the set of results is the same as scraping the logs one by one.
+- A scrape runs up to four logs at once.
+- Logs on the same host and port run one at a time, so `-rl` applies to that host.
+- Each log uses its own `-w` workers. Total connections can reach four times `-w` when the logs are on different hosts.
+- Each log saves its own resume state.
+- Entries from different logs can interleave in the output. Lines are not split.
 
-### Adaptive concurrency
+### Adaptive workers
 
-The worker pool starts with 1 goroutine. Every `500ms` it adds one, up to `-w`, if fewer than `10%` of the requests since the last check failed, and removes one, keeping at least one, if `25%` or more did. This avoids hammering logs that are slow to respond while maximizing throughput on fast ones. Failed requests are retried with exponential backoff, waiting longer when a 429 or 503 response asks for it (at most 60 seconds). 4xx responses other than 429 are not retried. A batch that still fails, or comes back empty, is requested up to three more times. After four batches in a row are dropped with no success in between, the rest of that range is dropped without further requests, so a dead log no longer keeps a scrape busy. A scrape reports whatever is still missing as dropped, and with `-resume` the saved position stays before the gap. In monitor mode the dropped range is kept as a gap and retried on the next poll.
+- The pool starts with one worker.
+- Every 500 ms it compares the requests since the last check.
+- It adds a worker, up to `-w`, when fewer than 10% of requests failed.
+- It removes a worker, keeping at least one, when 25% or more failed.
 
-### Monitor mode
+### Deduplication
 
-Polls `get-sth` (RFC 6962) or `checkpoint` (tiled) at a configurable interval. When the tree size grows, fetches the new entries (the delta between old and new tree size). A large backlog is fetched in steps of up to 100,000 entries, and the position is saved after each step. Entries that failed earlier are retried, at most one step per poll interval; a range that gave up (see Adaptive concurrency) is retried the same way. Deduplication persists across the entire monitoring session, but not across restarts.
+Output is deduplicated by default. The keys depend on the output mode:
 
-## Output formats
+| Mode | Key |
+| --- | --- |
+| Plain text | Each domain, IP and email value, so each prints once |
+| `-f certs` and `-json` | Log URL and entry index |
 
-**Plain text** (default) - one domain per line, deduplicated:
-```
-sub.example.com
-api.example.com
-staging.example.com
-```
-With `-d`, only matching names are printed. JSON output always lists every name.
+The seen set holds up to 1,000,000 keys. After that, new keys are no longer recorded, so their repeats can print again, and a warning is printed once. Use `-nd` to turn deduplication off. With `-nd`, no keys are stored. Plain text still prints a value once per certificate. JSON keeps the certificate's values as they are.
 
-**JSON lines** (`-json`) - full certificate metadata per line, `-f` is ignored:
-```json
-{"domains":["*.example.com","sub.example.com"],"cn":"sub.example.com","issuer":"Let's Encrypt","not_before":"2025-01-01T00:00:00Z","not_after":"2025-04-01T00:00:00Z","serial":"abc123","is_precert":true,"log_url":"https://ct.cloudflare.com/logs/nimbus2027/","index":12345}
-```
+### Domain filters
 
-**Other field modes** (`-f`):
-- `domains` - DNS SANs, plus the CN if it is a hostname (default)
-- `ips` - IP addresses from SANs
-- `emails` - email addresses from SANs
-- `certs` - one-line cert summaries
-- `all` - domains + IPs + emails combined
+- `-d example.com` matches `example.com`, any subdomain of it, and wildcard names such as `*.example.com`.
+- A leading `.` or a leading `*.` is removed, so `-d .example.com` and `-d '*.example.com'` match the same names as `-d example.com`.
+- IP filters match IP SANs. When an IP filter matches, plain text (`-f domains`) prints all of the certificate's names, not only the matching ones.
+- Internationalised names are converted to punycode before matching.
+
+## Network connections
+
+ct-hulhu connects to:
+
+- The CT logs you scrape or monitor.
+- `www.gstatic.com`, for [Google's CT log list](https://www.gstatic.com/ct/log_list/v3/log_list.json). It is read when `-ls` is used, or when no `-lu` is given.
+- GitHub, for the update check. The check runs at startup unless `-duc` or `-silent` is set. `-up` also connects to GitHub.
+
+Filtering happens on your machine. The logs receive requests for tree sizes and entries, not your filter.
+
+## Limitations
+
+- Signed tree heads, signatures and Merkle proofs are not verified, for either API. The output does not prove that a certificate was logged.
+- Deduplication stops tracking new values after 1,000,000 keys. Use `-nd` if you need every match.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for build instructions, project structure, conventions and development workflow.
-
-## References
-
-- [RFC 6962](https://datatracker.ietf.org/doc/html/rfc6962) - Certificate Transparency v1 (protocol implemented by ct-hulhu)
-- [static-ct-api](https://c2sp.org/static-ct-api) - Static (tiled) Certificate Transparency read API
-- [RFC 5280](https://datatracker.ietf.org/doc/html/rfc5280) - X.509 PKI certificate format
-- [Chrome CT Policy](https://googlechrome.github.io/CertificateTransparency/ct_policy.html) - Browser-enforced logging requirements
-- [Google CT Log List](https://www.gstatic.com/ct/log_list/v3/log_list.json) - Public log discovery endpoint (v3 schema)
+See [CONTRIBUTING.md](CONTRIBUTING.md) for build instructions, project structure and the development workflow.
 
 ## License
 
