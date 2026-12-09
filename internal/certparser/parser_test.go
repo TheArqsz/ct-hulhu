@@ -10,6 +10,7 @@ import (
 	"encoding/asn1"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"slices"
@@ -40,6 +41,10 @@ func TestMatchesDomain(t *testing.T) {
 		{"*.sub.example.com", "sub.example.com", true},
 
 		{"example.com.evil.com", "example.com", false},
+		{".example.com", "example.com", true},
+		{"a.", "", true},
+		{"a.com", "", false},
+		{"", "", true},
 		{"test.com", "example.com", false},
 
 		{"192.168.1.1", "192.168.1.1", true},
@@ -89,7 +94,7 @@ func TestRawBytesMatchDomain(t *testing.T) {
 	}
 }
 
-func TestContainsFoldASCII(t *testing.T) {
+func TestRawBytesMatchDomain_Fold(t *testing.T) {
 	tests := []struct {
 		name    string
 		data    string
@@ -120,9 +125,9 @@ func TestContainsFoldASCII(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := containsFoldASCII([]byte(tt.data), []byte(tt.pattern))
+		got := New([]string{tt.pattern}).rawBytesMatchDomain([]byte(tt.data))
 		if got != tt.want {
-			t.Errorf("containsFoldASCII(%q, %q) = %v, want %v", tt.data, tt.pattern, got, tt.want)
+			t.Errorf("rawBytesMatchDomain(%q) with pattern %q = %v, want %v", tt.data, tt.pattern, got, tt.want)
 		}
 	}
 }
@@ -595,13 +600,13 @@ func TestBuildResult_DomainsSorted(t *testing.T) {
 	}
 }
 
-func TestContainsFoldASCII_WorstCase(t *testing.T) {
+func TestRawBytesMatchDomain_WorstCase(t *testing.T) {
 	data := bytes.Repeat([]byte("A"), 1_000_000)
 
 	patternStr := strings.Repeat("a", 249) + "b"
 	pattern := []byte(patternStr)
 
-	got := containsFoldASCII(data, pattern)
+	got := New([]string{string(pattern)}).rawBytesMatchDomain(data)
 	if got != false {
 		t.Errorf("expected false, got %v", got)
 	}
@@ -796,6 +801,220 @@ func FuzzParseEntry(f *testing.F) {
 		result, err := p.ParseEntry(ctlog.RawEntry{LeafInput: leaf, ExtraData: extra}, 42, "")
 		if err == nil && result != nil && result.Index != 42 {
 			t.Fatalf("Index = %d, want 42", result.Index)
+		}
+	})
+}
+
+func TestParseEntry_FilterMatrix(t *testing.T) {
+	tests := []struct {
+		name    string
+		cn      string
+		dns     []string
+		ips     []net.IP
+		filters []string
+		want    []string
+	}{
+		{
+			name:    "exact",
+			dns:     []string{"a.example.com"},
+			filters: []string{"a.example.com"},
+			want:    []string{"a.example.com"},
+		},
+		{
+			name:    "subdomain",
+			dns:     []string{"x.a.example.com", "other.org"},
+			filters: []string{"example.com"},
+			want:    []string{"x.a.example.com"},
+		},
+		{
+			name:    "wildcard matches apex filter",
+			dns:     []string{"*.example.com"},
+			filters: []string{"example.com"},
+			want:    []string{"*.example.com"},
+		},
+		{
+			name:    "wildcard does not match deeper filter",
+			dns:     []string{"*.example.com"},
+			filters: []string{"www.example.com"},
+		},
+		{
+			name:    "apex and subdomain in one cert",
+			dns:     []string{"example.com", "sub.example.com"},
+			filters: []string{"example.com"},
+			want:    []string{"example.com", "sub.example.com"},
+		},
+		{
+			name:    "sibling suffix is not a label match",
+			dns:     []string{"notexample.com"},
+			filters: []string{"example.com"},
+		},
+		{
+			name:    "pattern bytes present without label boundary",
+			dns:     []string{"example.com"},
+			filters: []string{"ample.com"},
+		},
+		{
+			name:    "mixed-case SAN",
+			dns:     []string{"MiXeD.Example.COM"},
+			filters: []string{"EXAMPLE.com"},
+			want:    []string{"mixed.example.com"},
+		},
+		{
+			name:    "mixed-case filter",
+			dns:     []string{"api.example.com"},
+			filters: []string{"API.Example.Com"},
+			want:    []string{"api.example.com"},
+		},
+		{
+			name:    "several filters, one matches",
+			dns:     []string{"a.example.org", "b.example.net"},
+			filters: []string{"nomatch.invalid", "example.net", "example.com"},
+			want:    []string{"b.example.net"},
+		},
+		{
+			name:    "filters match nothing",
+			dns:     []string{"a.example.com"},
+			filters: []string{"nomatch.invalid", "other.net"},
+		},
+		{
+			name:    "common name only",
+			cn:      "cn.example.com",
+			filters: []string{"example.com"},
+			want:    []string{"cn.example.com"},
+		},
+		{
+			name:    "IPv4 octets in ASCII upper range",
+			dns:     []string{"host.example.net"},
+			ips:     []net.IP{net.ParseIP("65.90.77.1")},
+			filters: []string{"65.90.77.1"},
+			want:    []string{"host.example.net"},
+		},
+		{
+			name:    "IPv4 octets above 0x7f",
+			dns:     []string{"host.example.net"},
+			ips:     []net.IP{net.ParseIP("192.168.1.1")},
+			filters: []string{"192.168.1.1"},
+			want:    []string{"host.example.net"},
+		},
+		{
+			name:    "IPv4 no match",
+			dns:     []string{"host.example.net"},
+			ips:     []net.IP{net.ParseIP("198.51.100.2")},
+			filters: []string{"203.0.113.7"},
+		},
+		{
+			name:    "IPv6 non-canonical filter",
+			dns:     []string{"host.example.net"},
+			ips:     []net.IP{net.ParseIP("2001:db8::1")},
+			filters: []string{"2001:0DB8:0000::0001"},
+			want:    []string{"host.example.net"},
+		},
+		{
+			name:    "IPv4-mapped IPv6 filter",
+			dns:     []string{"host.example.net"},
+			ips:     []net.IP{net.ParseIP("203.0.113.7")},
+			filters: []string{"::ffff:203.0.113.7"},
+			want:    []string{"host.example.net"},
+		},
+		{
+			name:    "IDN filter against punycode SAN",
+			dns:     []string{"xn--mnchen-3ya.de"},
+			filters: []string{"münchen.de"},
+			want:    []string{"xn--mnchen-3ya.de"},
+		},
+		{
+			name:    "IDN uppercase filter",
+			dns:     []string{"xn--mnchen-3ya.de"},
+			filters: []string{"MÜNCHEN.de"},
+			want:    []string{"xn--mnchen-3ya.de"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			der := makeTestCert(t, tt.cn, tt.dns, tt.ips, nil)
+			leaf, extra := makePrecertLeaf(t, der)
+			entries := map[string]ctlog.RawEntry{
+				"x509":    {LeafInput: makeX509Leaf(t, der)},
+				"precert": {LeafInput: leaf, ExtraData: extra},
+			}
+
+			var filters []string
+			for _, f := range tt.filters {
+				n, err := NormalizeDomain(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				filters = append(filters, n)
+			}
+			// The padded list is past the prefilter cutoff, so ParseEntry skips the raw-bytes scan.
+			var pad []string
+			for i := range maxPrefilterFilters {
+				pad = append(pad, fmt.Sprintf("pad-%d.invalid", i))
+			}
+			parsers := map[string]*Parser{
+				"prefilter": New(filters),
+				"parse":     New(append(slices.Clone(filters), pad...)),
+			}
+
+			for mode, p := range parsers {
+				for kind, entry := range entries {
+					result, err := p.ParseEntry(entry, 0, "")
+					if err != nil {
+						t.Fatalf("%s/%s: unexpected error: %v", mode, kind, err)
+					}
+					if tt.want == nil {
+						if result != nil {
+							t.Errorf("%s/%s: matched %v, want no match", mode, kind, result.MatchedDomains)
+						}
+						continue
+					}
+					if result == nil {
+						t.Fatalf("%s/%s: no match, want %v", mode, kind, tt.want)
+					}
+					if !slices.Equal(result.MatchedDomains, tt.want) {
+						t.Errorf("%s/%s: MatchedDomains = %v, want %v", mode, kind, result.MatchedDomains, tt.want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func oracleContainsFold(data, pattern []byte) bool {
+	return bytes.Contains(asciiLowerCopy(data), asciiLowerCopy(pattern))
+}
+
+func asciiLowerCopy(b []byte) []byte {
+	out := make([]byte, len(b))
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		out[i] = c
+	}
+	return out
+}
+
+func FuzzRawBytesMatchDomain(f *testing.F) {
+	der := makeTestCert(f, "test.example.com", []string{"test.example.com"},
+		[]net.IP{net.ParseIP("203.0.113.7")}, nil)
+	f.Add(makeX509Leaf(f, der), "example.com\n203.0.113.7")
+	f.Add([]byte("CN=ABC.EXAMPLE.com"), "example.com\nexample.org")
+	f.Add([]byte{0x41, 0x5a, 0x4d, 0x01}, "65.90.77.1")
+	f.Add([]byte("xyz"), "")
+
+	f.Fuzz(func(t *testing.T, data []byte, filters string) {
+		p := New(strings.Split(filters, "\n"))
+		want := false
+		for _, pattern := range p.domainFilterBytes {
+			if oracleContainsFold(data, pattern) {
+				want = true
+				break
+			}
+		}
+		if want && !p.rawBytesMatchDomain(data) {
+			t.Fatalf("rawBytesMatchDomain false, oracle true: data %q, filters %q", data, filters)
 		}
 	})
 }

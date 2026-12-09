@@ -1,6 +1,7 @@
 package certparser
 
 import (
+	"bytes"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -10,12 +11,16 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"github.com/TheArqsz/ct-hulhu/internal/ctlog"
 	"golang.org/x/net/idna"
 )
+
+// Past this many filters, scanning each leaf once per filter costs more than parsing it.
+const maxPrefilterFilters = 64
 
 type Parser struct {
 	domainFilter      []string
@@ -50,7 +55,7 @@ func New(domains []string) *Parser {
 		lower[i] = strings.ToLower(strings.TrimPrefix(d, "."))
 		lowerBytes = append(lowerBytes, []byte(lower[i]))
 		if addr, err := netip.ParseAddr(lower[i]); err == nil {
-			lowerBytes = append(lowerBytes, addr.AsSlice())
+			lowerBytes = append(lowerBytes, appendASCIILower(nil, addr.AsSlice()))
 		}
 	}
 	return &Parser{
@@ -60,7 +65,7 @@ func New(domains []string) *Parser {
 }
 
 func (p *Parser) ParseEntry(entry ctlog.RawEntry, index int64, logURL string) (*ctlog.CertResult, error) {
-	if len(p.domainFilter) > 0 && !p.rawBytesMatchDomain(entry.LeafInput) {
+	if len(p.domainFilter) > 0 && len(p.domainFilter) <= maxPrefilterFilters && !p.rawBytesMatchDomain(entry.LeafInput) {
 		return nil, nil
 	}
 
@@ -102,82 +107,31 @@ func (p *Parser) matchedDomains(result *ctlog.CertResult) []string {
 	return matched
 }
 
+var lowerBufPool = sync.Pool{New: func() any { return new([]byte) }}
+
 func (p *Parser) rawBytesMatchDomain(data []byte) bool {
+	buf := lowerBufPool.Get().(*[]byte)
+	defer lowerBufPool.Put(buf)
+	*buf = appendASCIILower((*buf)[:0], data)
 	for _, domainBytes := range p.domainFilterBytes {
-		if containsFoldASCII(data, domainBytes) {
+		if bytes.Contains(*buf, domainBytes) {
 			return true
 		}
 	}
 	return false
 }
 
-func containsFoldASCII(data, pattern []byte) bool {
-	n := len(pattern)
-	if n == 0 {
-		return true
-	}
-	if len(data) < n {
-		return false
-	}
-
-	const primeRK uint32 = 16777619
-	var hashPat, hashData, pow uint32 = 0, 0, 1
-
-	limit := len(data) - n
-	for i := range n {
-		pow *= primeRK
-
-		pb := pattern[i]
-		if pb >= 'A' && pb <= 'Z' {
-			pb += 0x20
+func appendASCIILower(dst, src []byte) []byte {
+	n := len(dst)
+	dst = slices.Grow(dst, len(src))[:n+len(src)]
+	out := dst[n:]
+	for i, c := range src {
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
 		}
-		hashPat = hashPat*primeRK + uint32(pb)
-
-		db := data[i]
-		if db >= 'A' && db <= 'Z' {
-			db += 0x20
-		}
-		hashData = hashData*primeRK + uint32(db)
+		out[i] = c
 	}
-
-	for i := 0; i <= limit; i++ {
-		if hashData == hashPat {
-			match := true
-			for j := range n {
-				db := data[i+j]
-				if db >= 'A' && db <= 'Z' {
-					db += 0x20
-				}
-				pb := pattern[j]
-				if pb >= 'A' && pb <= 'Z' {
-					pb += 0x20
-				}
-				if db != pb {
-					match = false
-					break
-				}
-			}
-			if match {
-				return true
-			}
-		}
-
-		if i < limit {
-			oldByte := data[i]
-			if oldByte >= 'A' && oldByte <= 'Z' {
-				oldByte += 0x20
-			}
-			newByte := data[i+n]
-			if newByte >= 'A' && newByte <= 'Z' {
-				newByte += 0x20
-			}
-
-			hashData *= primeRK
-			hashData += uint32(newByte)
-			hashData -= pow * uint32(oldByte)
-		}
-	}
-	return false
+	return dst
 }
 
 // Version (1) | MerkleLeafType (1) | Timestamp (8) | LogEntryType (2) | Entry data...
@@ -379,9 +333,5 @@ func matchesDomain(domain, filter string) bool {
 		return true
 	}
 
-	if strings.HasSuffix(domain, "."+filter) {
-		return true
-	}
-
-	return false
+	return len(domain) > len(filter) && domain[len(domain)-len(filter)-1] == '.' && strings.HasSuffix(domain, filter)
 }
