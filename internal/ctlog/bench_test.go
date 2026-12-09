@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -113,6 +115,94 @@ func BenchmarkTiledEntries(b *testing.B) {
 					b.Fatalf("Entries() = %d entries, %v", len(entries), err)
 				}
 			}
+		})
+	}
+}
+
+// BenchmarkFetchRange measures one pool fetch per op against an RFC 6962 server
+// with a 50 ms round trip, the latency where ramp-up matters.
+func BenchmarkFetchRange(b *testing.B) {
+	const (
+		latency   = 50 * time.Millisecond
+		pageSize  = 256
+		workers   = 4
+		throttled = 2
+	)
+	cases := []struct {
+		name       string
+		entries    int64
+		throttled  bool
+		retryAfter string
+	}{
+		{"Delta1k", 1_000, false, ""},
+		{"Delta16k", 16_384, false, ""},
+		{"Catchup100k", 100_000, false, ""},
+		{"Throttled", 16_384, true, "0"},
+		{"ThrottledRetryAfter1", 1_000, true, "1"},
+	}
+	leaf := bytes.Repeat([]byte{0x30}, 64)
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var requests, rejected atomic.Int64
+			var inflight atomic.Int32
+			srv := benchServer(b, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if tc.throttled {
+					if inflight.Add(1) > throttled {
+						inflight.Add(-1)
+						rejected.Add(1)
+						w.Header().Set("Retry-After", tc.retryAfter)
+						http.Error(w, "too many requests", http.StatusTooManyRequests)
+						return
+					}
+					defer inflight.Add(-1)
+				}
+				q := r.URL.Query()
+				start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+				end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+				n := min(end-start+1, pageSize, tc.entries-start)
+				select {
+				case <-time.After(latency):
+				case <-r.Context().Done():
+					return
+				}
+				resp := GetEntriesResponse{Entries: make([]RawEntry, n)}
+				for i := range resp.Entries {
+					resp.Entries[i] = RawEntry{LeafInput: leaf}
+				}
+				json.NewEncoder(w).Encode(resp)
+			}))
+			client := NewClient(srv.URL, 30*time.Second, 0)
+
+			b.ReportAllocs()
+			var delivered, dropped int64
+			for b.Loop() {
+				pool := NewWorkerPool(client, pageSize, workers)
+				results := make(chan EntryBatch)
+				got := make(chan int64)
+				go func() {
+					var n int64
+					for batch := range results {
+						n += int64(len(batch.Entries))
+					}
+					got <- n
+				}()
+				if err := pool.FetchRange(b.Context(), 0, tc.entries, results); err != nil {
+					b.Fatal(err)
+				}
+				n := <-got
+				if !tc.throttled && n != tc.entries {
+					b.Fatalf("delivered %d entries, want %d", n, tc.entries)
+				}
+				delivered += n
+				dropped += pool.DroppedEntries()
+			}
+			ops := float64(b.N)
+			b.ReportMetric(float64(requests.Load())/ops, "requests/op")
+			b.ReportMetric(float64(rejected.Load())/ops, "errors/op")
+			b.ReportMetric(float64(requests.Load()-rejected.Load())/ops, "successes/op")
+			b.ReportMetric(float64(delivered)/(float64(tc.entries)*ops), "delivered/op")
+			b.ReportMetric(float64(dropped)/ops, "dropped/op")
 		})
 	}
 }

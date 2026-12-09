@@ -535,3 +535,35 @@ func TestScaleStep(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchRange_DeliversEachIndexOnce(t *testing.T) {
+	tests := []struct {
+		name       string
+		start, end int64
+		batchSize  int
+	}{
+		{"aligned", 0, 1000, 10},
+		{"unaligned start and end", 5, 1004, 10},
+		{"batch larger than range", 0, 7, 256},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := NewWorkerPool(&fakeSource{}, tt.batchSize, 4)
+			results := make(chan EntryBatch, 4)
+			seen := make(chan map[int64]int)
+			go func() { seen <- drainIndices(results) }()
+			if err := pool.FetchRange(t.Context(), tt.start, tt.end, results); err != nil {
+				t.Fatalf("FetchRange error: %v", err)
+			}
+			got := <-seen
+			if len(got) != int(tt.end-tt.start) {
+				t.Errorf("delivered %d distinct indices, want %d", len(got), tt.end-tt.start)
+			}
+			for i := tt.start; i < tt.end; i++ {
+				if got[i] != 1 {
+					t.Errorf("index %d delivered %d times, want 1", i, got[i])
+				}
+			}
+		})
+	}
+}
